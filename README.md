@@ -21,11 +21,9 @@ explains how to add one.
 
 ## Status
 
-Used on a real Eee PC 701 on 2026-12-30: joins a WPA2 home network, driver load about 1%.
-Joining a network stops all programs once for about 0.1 second.
-
-After that the driver was split into a common core and a card part, and the Wifi window moved to the System panel.
-This version passes the tests in virtual machines. It has not run on a real machine yet.
+Used on a real Eee PC 701 on 2026-12-30: joins a WPA2 home network by itself at start, driver load about 1%.
+Joining a network stops all programs once for about 0.1 second. A second card in the same computer was only tested
+in virtual machines, with a pretend card.
 
 ## Wifi
 
