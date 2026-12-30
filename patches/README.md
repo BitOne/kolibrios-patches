@@ -1,0 +1,69 @@
+# Fixes for KolibriOS
+
+These patches have nothing to do with wifi or the Eee PC. They fix problems in KolibriOS itself.
+They apply to the KolibriOS sources of 2026-12-22, commit `07c49623`, with `patch -p1`:
+
+    cd kolibrios
+    patch -p1 < .../patches/tcp-retransmit.patch
+
+They do not depend on each other. The three kernel patches can be applied together, in any order.
+
+| Patch | Changes | Problem it fixes |
+|---|---|---|
+| `refused-connection.patch` | kernel, TCP | A refused connection crashes the program, then the system |
+| `tcp-retransmit.patch` | kernel, TCP | A lost packet can block a connection for ever |
+| `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
+| `dhcp-resend.patch` | `@ZEROCONF` | No network address if the first requests get no answer |
+| `vidintel-panel.patch` | `VIDINTEL.SYS` | Wrong screen size on Intel 915GM and 945GM laptops |
+
+## refused-connection.patch
+
+When a server refuses a TCP connection, the kernel frees the socket while `connect` still uses it. The program
+crashes. About 3 seconds later the connect timer uses the freed memory too, and the main process of the kernel
+crashes. The patch marks the socket as closed and lets the program free it. It also stops the connect timer in
+every case.
+
+Test: 200 refused connections and 2 that time out, then a normal connection (`tests/refused.py`).
+
+## tcp-retransmit.patch
+
+The kernel must send data again when no answer comes. This did not work, for three reasons:
+
+- The waiting time `t_rxtcur` was never set.
+- The timer was not started again when only a part of the data was confirmed.
+- When the timer ended, `tcp_output` found nothing new to send, so it sent nothing.
+
+One lost packet at the wrong moment was enough to block a connection. The patch sends again from the first byte
+that is not confirmed. It waits twice as long after each attempt, and closes the connection after the
+last one.
+
+Test: screen copies over a connection that loses packets ([`tests/tcp_loss.py`](https://github.com/BitOne/kolibrios-eeepc701/blob/main/tests/tcp_loss.py) in kolibrios-eeepc701). Without the patch the connection stops
+after 2 lost packets, at 0.3% and at 2% loss. With the patch it keeps working at 0.3%, 2% and 8%.
+
+## hardware-reset.patch
+
+The kernel often restarts with a jump into the BIOS. The devices are not reset, and some machines hang.
+On Intel chipsets the patch first uses the reset control register, port `0xCF9`, which resets the whole machine.
+Other machines restart as before.
+
+Test: on a real Eee PC 701, and in QEMU ([`tests/reboot.py`](https://github.com/BitOne/kolibrios-eeepc701/blob/main/tests/reboot.py) in kolibrios-eeepc701).
+
+## dhcp-resend.patch
+
+`@ZEROCONF` computes the time since the last request with the wrong sign. It often stops asking after the
+first requests get no answer. The patch corrects the sign.
+
+Test: a DHCP server that starts late (`tests/late_dhcp.py`).
+
+## vidintel-panel.patch
+
+`VIDINTEL.SYS` gives up when the panel does not report its size, which is normal on small laptops. On 915GM
+and 945GM the patch reads the size from the timing that the BIOS has set. It also finds out which pipe and
+plane the BIOS uses. If the state is unknown, or the pixel size is not the one the kernel draws, it changes nothing.
+
+Test: on a real Eee PC 701, which now runs at 800x480, and with a model of the chip in QEMU (`tests/panel.py`).
+
+## Known, not fixed
+
+`accept` on a non-blocking socket with no waiting connection returns its result in the wrong registers
+(`edx` and `ebp`, not `eax` and `ebx`). [`app/probe.c`](https://github.com/BitOne/kolibrios-eeepc701/blob/main/app/probe.c) in kolibrios-eeepc701 works around it.

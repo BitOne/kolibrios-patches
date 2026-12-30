@@ -1,0 +1,13 @@
+--- a/programs/network/zeroconf/zeroconf.asm
++++ b/programs/network/zeroconf/zeroconf.asm
+@@ -418,8 +418,8 @@
+         jne     .got_data
+ 
+         mcall   26, 9
+-        mov     ebx, eax
+-        sub     ebx, [ebp + interface.timeout]
++        mov     ebx, [ebp + interface.timeout]
++        sub     ebx, eax
+         ja      send_dhcp_packet.wait
+ 
+         DEBUGF  1, "No answer from DHCP server\n"

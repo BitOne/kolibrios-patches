@@ -1,0 +1,197 @@
+diff -ur a/kernel/trunk/network/tcp_input.inc b/kernel/trunk/network/tcp_input.inc
+--- a/kernel/trunk/network/tcp_input.inc	2026-12-30 18:04:32.362671586 +0100
++++ b/kernel/trunk/network/tcp_input.inc	2026-12-30 18:04:32.372713067 +0100
+@@ -546,9 +546,9 @@
+         mov     eax, [edx + TCP_header.AckNumber]
+         mov     [ebx + TCP_SOCKET.SND_UNA], eax
+ 
+-; Stop retransmit timer
++; Stop retransmit timer, or restart it if more data waits for an ACK
+ 
+-        and     [ebx + TCP_SOCKET.timer_flags], not timer_flag_retransmission
++        call    tcp_restart_retransmit
+ 
+ ; Unlock the socket
+ 
+@@ -1138,6 +1138,8 @@
+ ; If all outstanding data is acked, stop retransmit timer and remember to restart (more output or persist)
+ ; If there is more data to be acked, restart retransmit timer, using current (possible backed-off) value.
+ 
++        mov     [ebx + TCP_SOCKET.t_rxtshift], 0
++        mov     [ebx + TCP_SOCKET.t_rxtcur], TCP_time_re_min
+         mov     eax, [ebx + TCP_SOCKET.SND_MAX]
+         cmp     eax, [edx + TCP_header.AckNumber]
+         jne     .more_data
+diff -ur a/kernel/trunk/network/tcp_subr.inc b/kernel/trunk/network/tcp_subr.inc
+--- a/kernel/trunk/network/tcp_subr.inc	2026-12-30 18:04:32.364356665 +0100
++++ b/kernel/trunk/network/tcp_subr.inc	2026-12-30 18:04:32.372480366 +0100
+@@ -96,6 +96,7 @@
+         mov     [socket + TCP_SOCKET.t_srtt], TCP_time_srtt_default
+         mov     [socket + TCP_SOCKET.t_rttvar], TCP_time_rtt_default * 4
+         mov     [socket + TCP_SOCKET.t_rttmin], TCP_time_re_min
++        mov     [socket + TCP_SOCKET.t_rxtcur], TCP_time_re_min
+ ;;; TODO: TCP_time_rangeset
+ 
+         mov     [socket + TCP_SOCKET.SND_CWND], TCP_max_win shl TCP_max_winshift
+diff -ur a/kernel/trunk/network/tcp_timer.inc b/kernel/trunk/network/tcp_timer.inc
+--- a/kernel/trunk/network/tcp_timer.inc	2026-12-30 18:04:32.360157258 +0100
++++ b/kernel/trunk/network/tcp_timer.inc	2026-12-30 18:04:32.372768382 +0100
+@@ -99,9 +99,13 @@
+ 
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "socket %x: Retransmission timer expired\n", eax
+ 
+-        push    eax
+-        call    tcp_output
+-        pop     eax
++        push    [eax + SOCKET.NextPtr]
++        call    tcp_retransmit_timeout
++        pop     ecx
++        test    eax, eax
++        jnz     .check_more2
++        mov     eax, ecx
++        jmp     .check_only
+ 
+   .check_more2:
+         test    [eax + TCP_SOCKET.timer_flags], timer_flag_keepalive
+@@ -175,6 +179,141 @@
+ 
+ 
+ ;-----------------------------------------------------------------;
++;                                                                 ;
++; tcp_restart_retransmit: New data was acknowledged. Stop the     ;
++; retransmission timer, or restart it when more data is waiting.  ;
++;                                                                 ;
++;   IN: ebx = socket, SND_UNA is up to date                       ;
++;                                                                 ;
++;  OUT: eax = destroyed                                           ;
++;                                                                 ;
++;-----------------------------------------------------------------;
++align 4
++tcp_restart_retransmit:
++
++        mov     [ebx + TCP_SOCKET.t_rxtshift], 0
++        mov     [ebx + TCP_SOCKET.t_rxtcur], TCP_time_re_min
++        mov     eax, [ebx + TCP_SOCKET.SND_UNA]
++        cmp     eax, [ebx + TCP_SOCKET.SND_MAX]
++        je      .stop
++        test    [ebx + TCP_SOCKET.timer_flags], timer_flag_persist
++        jnz     .stop
++        mov     [ebx + TCP_SOCKET.timer_retransmission], TCP_time_re_min
++        or      [ebx + TCP_SOCKET.timer_flags], timer_flag_retransmission
++        ret
++
++  .stop:
++        and     [ebx + TCP_SOCKET.timer_flags], not timer_flag_retransmission
++        ret
++
++
++;-----------------------------------------------------------------;
++;                                                                 ;
++; tcp_retransmit_timeout: No ACK came in time. Send again from    ;
++; the first unacknowledged byte, and wait twice as long next time.;
++; Give up after TCP_max_rxtshift attempts.                        ;
++;                                                                 ;
++;   IN: eax = socket                                              ;
++;                                                                 ;
++;  OUT: eax = socket / 0 if the socket is gone                    ;
++;                                                                 ;
++;-----------------------------------------------------------------;
++align 4
++tcp_retransmit_timeout:
++
++        push    ebx
++        mov     ebx, eax
++        lea     ecx, [ebx + SOCKET.mutex]
++        call    mutex_lock
++
++; An ACK may have come in before we got the lock
++
++        test    [ebx + TCP_SOCKET.timer_flags], timer_flag_retransmission
++        jz      .unlock
++        cmp     [ebx + TCP_SOCKET.timer_retransmission], 0
++        jne     .unlock
++
++        and     [ebx + TCP_SOCKET.timer_flags], not timer_flag_retransmission
++        cmp     [ebx + TCP_SOCKET.t_rxtshift], TCP_max_rxtshift
++        jae     .give_up
++
++        inc     [ebx + TCP_SOCKET.t_rxtshift]
++        mov     cl, [ebx + TCP_SOCKET.t_rxtshift]
++        mov     eax, TCP_time_re_min
++        shl     eax, cl
++        cmp     eax, TCP_time_re_max
++        jbe     @f
++        mov     eax, TCP_time_re_max
++       @@:
++        mov     [ebx + TCP_SOCKET.t_rxtcur], eax
++
++; Back to slow start
++
++        mov     eax, [ebx + TCP_SOCKET.SND_WND]
++        cmp     eax, [ebx + TCP_SOCKET.SND_CWND]
++        jbe     @f
++        mov     eax, [ebx + TCP_SOCKET.SND_CWND]
++       @@:
++        shr     eax, 1
++        mov     ecx, [ebx + TCP_SOCKET.t_maxseg]
++        mov     [ebx + TCP_SOCKET.SND_CWND], ecx
++        shl     ecx, 1
++        cmp     eax, ecx
++        jae     @f
++        mov     eax, ecx
++       @@:
++        mov     [ebx + TCP_SOCKET.SND_SSTHRESH], eax
++        mov     [ebx + TCP_SOCKET.t_dupacks], 0
++        mov     [ebx + TCP_SOCKET.t_rtt], 0
++
++        mov     eax, [ebx + TCP_SOCKET.SND_UNA]
++        mov     [ebx + TCP_SOCKET.SND_NXT], eax
++
++        lea     ecx, [ebx + SOCKET.mutex]
++        call    mutex_unlock
++        push    ebx
++        mov     eax, ebx
++        call    tcp_output
++        pop     eax
++        pop     ebx
++        ret
++
++  .unlock:
++        lea     ecx, [ebx + SOCKET.mutex]
++        call    mutex_unlock
++        mov     eax, ebx
++        pop     ebx
++        ret
++
++  .give_up:
++        mov     [ebx + SOCKET.errorcode], ETIMEDOUT
++        push    [ebx + TCP_SOCKET.t_state]
++        mov     [ebx + TCP_SOCKET.t_state], TCPS_CLOSED
++        mov     eax, ebx
++        call    tcp_cancel_timers
++        lea     ecx, [ebx + SOCKET.mutex]
++        call    mutex_unlock
++        pop     ecx
++        mov     eax, ebx
++
++; The program still holds the socket until it closes it. After that, free it here.
++
++        cmp     ecx, TCPS_CLOSE_WAIT
++        ja      .free
++        push    eax
++        call    socket_is_disconnected
++        pop     eax
++        pop     ebx
++        ret
++
++  .free:
++        call    tcp_close
++        xor     eax, eax
++        pop     ebx
++        ret
++
++
++;-----------------------------------------------------------------;
+ ;                                                                 ;
+ ; TCP_cancel_timers                                               ;
+ ;                                                                 ;

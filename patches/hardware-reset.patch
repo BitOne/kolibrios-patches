@@ -1,0 +1,28 @@
+--- a/kernel/trunk/boot/shutdown.inc	2026-12-30 17:25:48.549301810 +0100
++++ b/kernel/trunk/boot/shutdown.inc	2026-12-30 17:25:48.573821378 +0100
+@@ -164,6 +164,25 @@
+ not_power_off:
+         cmp     [BOOT.shutdown_type], SYSTEM_REBOOT
+         jnz     not_reboot
++        ; Intel chipsets: reset the whole machine through the reset control
++        ; register. A jump to BIOS leaves devices running and may hang there.
++        mov     dx, 0xCF8
++        mov     eax, 0x80000000
++        out     dx, eax
++        mov     dl, 0xFC
++        in      eax, dx
++        cmp     ax, 0x8086
++        jne     .no_intel_reset
++        mov     dl, 0xF9
++        mov     al, 2
++        out     dx, al
++        mov     esi, 1
++        call    delay_ms
++        mov     al, 6
++        out     dx, al
++        mov     esi, 100
++        call    delay_ms
++.no_intel_reset:
+         ; try to reboot via ACPI fixed features
+         mov     ebx, [acpi_fadt_base]
+         test    ebx, ebx

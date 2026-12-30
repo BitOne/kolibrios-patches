@@ -1,0 +1,194 @@
+--- a/drivers/video/vidintel.asm	2026-12-30 17:39:44.295760449 +0100
++++ b/drivers/video/vidintel.asm	2026-12-30 17:39:44.312759532 +0100
+@@ -37,6 +37,13 @@
+ if use_predefined_mode = 0
+         call    DetectMode
+ end if
++        cmp     [deviceType], i9xx_start
++        jb      @f
++        cmp     [deviceType], i965_start
++        jae     @f
++        call    DetectPanel
++        jc      .return0_cleanup
++@@:
+         cmp     [width], 0
+         jz      .return0_cleanup
+ ; 3. Set the detected mode.
+@@ -263,6 +270,95 @@
+         ret
+ end if
+ 
++; i915/i945: find the pipe, the plane and the pixel size that BIOS uses for
++; the flat panel. If the panel did not give its size, take it from the pipe:
++; BIOS always runs a flat panel at its native size and scales other modes.
++; in: esi -> MMIO; out: CF=1 if the current mode must be left alone
++DetectPanel:
++        push    ebx edi
++        mov     eax, [esi+61180h]       ; LVDS port control
++        test    eax, eax
++        jns     .fail
++        xor     edi, edi
++        test    eax, 40000000h          ; pipe B?
++        jz      @f
++        mov     edi, 1000h
++@@:
++        mov     [pipe], edi
++        cmp     dword [esi+edi+70008h], 0       ; PIPExCONF: active?
++        jge     .fail
++        xor     edx, edx
++.check_plane:
++        mov     eax, [esi+edx+70180h]   ; DSPxCNTR
++        test    eax, eax
++        jns     .next_plane
++        mov     ecx, eax
++        shr     ecx, 12
++        and     ecx, 3000h
++        cmp     ecx, edi
++        jz      .plane_found
++.next_plane:
++        add     edx, 1000h
++        cmp     edx, 1000h
++        jz      .check_plane
++        jmp     .fail
++.plane_found:
++        mov     [plane], edx
++        shr     eax, 26
++        and     eax, 0Fh
++        mov     ecx, 1
++        cmp     eax, 5                  ; 16 bpp
++        jz      @f
++        inc     ecx
++        cmp     eax, 6                  ; 32 bpp
++        jnz     .fail
++@@:
++        mov     [pixelShift], ecx
++        push    edx ecx
++        invoke  GetDisplay
++        pop     ecx
++        mov     edx, 8
++        shl     edx, cl
++        cmp     edx, [eax+10h]          ; does the kernel draw in this pixel size?
++        pop     edx
++        jnz     .fail
++        mov     eax, [esi+edx+70184h]   ; DSPxADDR
++        mov     [planeBase], eax
++        movzx   eax, word [esi+edi+60000h]      ; HTOTAL: active
++        and     eax, 0FFFh
++        inc     eax
++        movzx   ebx, word [esi+edi+6000Ch]      ; VTOTAL: active
++        and     ebx, 0FFFh
++        inc     ebx
++        cmp     [width], 0
++        jnz     .compare
++        mov     [width], eax
++        mov     [height], ebx
++.compare:
++        cmp     eax, [width]
++        jnz     .fail
++        cmp     ebx, [height]
++        jnz     .fail
++        cmp     eax, 640
++        jb      .fail
++        cmp     ebx, 480
++        jb      .fail
++        pusha
++        mov     esi, panelmsg
++        invoke  SysMsgBoardStr
++        popa
++        clc
++        pop     edi ebx
++        ret
++.fail:
++        pusha
++        mov     esi, nopanelmsg
++        invoke  SysMsgBoardStr
++        popa
++        stc
++        pop     edi ebx
++        ret
++
+ ; set resolution [width]*[height]
+ SetMode:
+ ; 1. Program the registers of videocard.
+@@ -351,6 +447,17 @@
+         dec     edx
+         jnz     .dis1
+ .not_disabled:
++        cmp     [deviceType], i9xx_start
++        jb      @f
++        cmp     [deviceType], i965_start
++        jae     @f
++        mov     edx, [pipe]
++        or      byte [esi+edx+7000Bh], 80h      ; PIPExCONF: turn the old mode on again
++        mov     edx, [plane]
++        or      byte [esi+edx+70183h], 80h      ; DSPxCNTR
++        mov     eax, [planeBase]
++        mov     dword [esi+edx+70184h], eax     ; DSPxADDR
++@@:
+         sti
+         jmp     .return
+ .disabled:
+@@ -364,6 +471,37 @@
+         jz      @f
+         add     edx, 1000h
+ @@:
++        cmp     [deviceType], i9xx_start
++        jb      .generic
++        cmp     [deviceType], i965_start
++        jae     .generic
++        mov     edx, [pipe]
++        lea     edx, [esi+edx+60000h]
++        mov     edi, [plane]
++        lea     edi, [esi+edi+70180h]
++        mov     eax, [width]
++        dec     eax
++        shl     eax, 16
++        mov     ax, word [height]
++        dec     eax
++        mov     dword [edx+1Ch], eax    ; PIPExSRC: set source image size
++        ror     eax, 16
++        mov     dword [edi+10h], eax    ; DSPxSIZE
++        mov     dword [edi+0Ch], 0      ; DSPxPOS
++        mov     eax, [width]
++        mov     ecx, [pixelShift]
++        shl     eax, cl
++        add     eax, 63
++        and     eax, not 63
++        mov     dword [edi+8], eax      ; DSPxSTRIDE: set scanline length
++        and     byte [esi+61233h], not 80h      ; PFIT_CONTROL: disable panel fitting
++        or      byte [edx+1000Bh], 80h          ; PIPExCONF: enable pipe
++        or      byte [edi+3], 80h               ; DSPxCNTR: enable plane
++        mov     ecx, [planeBase]
++        mov     dword [edi+4], ecx              ; DSPxADDR: force write to DSPx* registers
++        mov     ecx, eax
++        jmp     .enabled
++.generic:
+         mov     eax, [width]
+         dec     eax
+         shl     eax, 16
+@@ -382,6 +520,7 @@
+         or      byte [edx+1000Bh], 80h          ; PIPEACONF: enable pipe
+ ;       and     byte [edx+1000Ah], not 0Ch      ; PIPEACONF: enable Display+Cursor Planes
+         or      byte [edx+10183h], 80h          ; DSPACNTR: enable Display Plane A
++.enabled:
+         sti
+ ; 2. Notify the kernel that resolution has changed.
+         invoke  GetDisplay
+@@ -407,6 +546,8 @@
+                 db      ', which is ', 0
+ knownmsg        db      'known',13,10,0
+ unknownmsg      db      'unknown',13,10,0
++panelmsg        db      'Flat panel found, setting its native size',13,10,0
++nopanelmsg      db      'Flat panel is not in a known state, mode not changed',13,10,0
+ 
+ if DEBUG
+ edidmsg         db      'EDID successfully read:',13,10
+@@ -464,4 +605,8 @@
+ 
+ align 4
+ deviceType      dd      ?
++pipe            dd      ?
++plane           dd      ?
++pixelShift      dd      ?
++planeBase       dd      ?
+ edid    rb      0x80

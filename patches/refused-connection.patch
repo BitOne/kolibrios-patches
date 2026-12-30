@@ -1,0 +1,79 @@
+--- a/kernel/trunk/network/tcp_input.inc
++++ b/kernel/trunk/network/tcp_input.inc
+@@ -1422,14 +1422,13 @@
+         test    [edx + TCP_header.Flags], TH_ACK
+         jz      .drop
+ 
+-        push    ebx
+-        lea     ecx, [ebx + SOCKET.mutex]
+-        call    mutex_unlock
+-        pop     eax
+-
+-        mov     ebx, ECONNREFUSED
+-        call    tcp_drop
+-        jmp     .drop_no_socket
++        inc     [TCPS_conndrops]
++        mov     [ebx + SOCKET.errorcode], ECONNREFUSED
++        mov     [ebx + TCP_SOCKET.t_state], TCPS_CLOSED
++        mov     eax, ebx
++        call    tcp_cancel_timers
++        call    socket_is_disconnected
++        jmp     .drop
+        @@:
+ 
+ ;-----------------------------------------------------------------------------------
+--- a/kernel/trunk/network/tcp_usreq.inc
++++ b/kernel/trunk/network/tcp_usreq.inc
+@@ -221,12 +221,14 @@
+ 
+   .timeout:
+         mov     eax, [esp+4]
++        mov     [eax + TCP_SOCKET.timer_connect], 0
+         mov     [eax + SOCKET.errorcode], ETIMEDOUT
+         and     [eax + SOCKET.state], not SS_ISCONNECTING
+         call    socket_notify
+         ret     4
+ 
+   .fail:
++        call    tcp_cancel_connect_timer
+         mov     ebx, [eax + SOCKET.errorcode]
+         mov     [eax + SOCKET.errorcode], 0                     ; Clear the error, we only need to send it to the caller once
+         xor     eax, eax
+@@ -234,6 +236,36 @@
+         ret
+ 
+   .established:
+-        stdcall cancel_timer_hs, [eax + TCP_SOCKET.timer_connect]
++        call    tcp_cancel_connect_timer
+         xor     eax, eax
+         ret
++
++
++;-----------------------------------------------------------------;
++;                                                                 ;
++; tcp_cancel_connect_timer: Stop the timeout of tcp_connect.      ;
++; The timer list stays locked, so the timer cannot fire halfway.  ;
++;                                                                 ;
++;  IN:  eax = socket ptr                                          ;
++;                                                                 ;
++;  OUT: /                                                         ;
++;                                                                 ;
++;-----------------------------------------------------------------;
++align 4
++tcp_cancel_connect_timer:
++
++        pusha
++        mov     ebx, eax
++        pushfd
++        cli
++        call    lock_timer_list
++        xor     eax, eax
++        xchg    eax, [ebx + TCP_SOCKET.timer_connect]
++        test    eax, eax
++        jz      @f
++        stdcall cancel_timer_hs, eax
++  @@:
++        call    unlock_timer_list
++        popfd
++        popa
++        ret
