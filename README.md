@@ -2,6 +2,7 @@
 
 Fixes for problems in KolibriOS, and wifi with WPA2, which KolibriOS does not have. Nothing here is tied to one
 computer model. [kolibrios-eeepc701](https://github.com/BitOne/kolibrios-eeepc701) uses it to make an image for the Asus Eee PC 701.
+That repository also has a probe, to control KolibriOS from another computer.
 
 | Folder | What it holds |
 |---|---|
