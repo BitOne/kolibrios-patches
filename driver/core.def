@@ -1,0 +1,27 @@
+LIBRARY core.dll
+EXPORTS
+RegService
+KernelAlloc
+KernelFree
+MapIoMem
+GetPgAddr
+PciRead8
+PciRead16
+PciRead32
+PciWrite8
+PciWrite16
+AttachIntHandler
+CreateThread
+CreateEvent
+RaiseEvent
+WaitEventTimeout
+GetTimerTicks
+GetCpuFreq
+LoadFile
+SysMsgBoardStr
+NetRegDev
+NetLinkChanged
+EthInput
+NetAlloc
+NetFree
+NetPtrToNum

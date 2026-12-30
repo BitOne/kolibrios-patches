@@ -1,0 +1,30 @@
+#!/bin/bash
+# usage: build.sh <kolibrios source tree> <official kolibri.img> [output folder]
+# Builds the drivers, the programs and the patched system files from source, and puts them
+# in a copy of the official image. The result is kolibri.img in the output folder, by default dist.
+# Needs the packages listed in the Dockerfile.
+set -euo pipefail
+root=$(cd "$(dirname "$0")" && pwd)
+src=$(realpath "$1"); official=$(realpath "$2"); out=$(realpath -m "${3:-$root/dist}")
+export MTOOLS_SKIP_CHECK=1
+mkdir -p "$out"
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+
+cp -r "$src/programs/other/kpack" "$work/kpack"
+(cd "$work/kpack" && fasm kpackl.asm kpackl > /dev/null && chmod +x kpackl)
+cp "$work/kpack/kpackl" "$out/kpackl"
+export KPACK=$out/kpackl
+
+make -s -j"$(nproc)" -C "$root/driver" B="$work/driver" "$work/driver/ATH5K.SYS" 2> "$work/log" || { cat "$work/log"; exit 1; }
+make -s -C "$root/app" B="$work/app" 2> "$work/log" || { cat "$work/log"; exit 1; }
+cp "$work/driver/ATH5K.SYS" "$work/app/WIFI" "$out/"
+for file in ATH5K.SYS WIFI; do "$KPACK" "$out/$file" > /dev/null; done
+
+"$root/tools/build_kernel.sh" "$src" "$out/KERNEL.MNT" \
+	"$root"/patches/{refused-connection,tcp-retransmit,hardware-reset}.patch
+"$root/tools/build_zeroconf.sh" "$src" "$out/@ZEROCONF" "$root/patches/dhcp-resend.patch"
+"$root/tools/build_vidintel.sh" "$src" "$out/VIDINTEL.SYS" "$root/patches/vidintel-panel.patch"
+"$root/tools/build_netcfg.sh" "$src" "$out/NETCFG"
+
+KERNEL=$out/KERNEL.MNT ZEROCONF=$out/@ZEROCONF VIDINTEL=$out/VIDINTEL.SYS \
+	"$root/tools/make_image.sh" "$official" "$out/kolibri.img" "$out/ATH5K.SYS" "$out/NETCFG" "$out/WIFI"

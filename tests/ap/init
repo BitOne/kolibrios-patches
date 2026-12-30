@@ -1,0 +1,22 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mkdir -p /etc /var/run /var/lib/misc /www /run /tmp
+ip link set lo up
+CONF=wpa2
+for w in $(cat /proc/cmdline); do case $w in ap=*) CONF=${w#ap=};; esac; done
+echo "wifi test page" > /www/index.html
+dd if=/dev/urandom of=/www/big.bin bs=1k count=2048 2>/dev/null
+md5sum /www/big.bin
+touch /var/lib/misc/udhcpd.leases
+hostapd -B -t -f /tmp/hostapd.log /conf/$CONF.conf
+sleep 1
+ip addr add 192.168.77.1/24 dev wlan0
+udhcpd /conf/udhcpd.conf
+httpd -h /www
+cat /tmp/hostapd.log
+echo AP-READY
+exec setsid cttyhack sh

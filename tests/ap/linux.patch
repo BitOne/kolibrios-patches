@@ -1,0 +1,33 @@
+--- a/drivers/net/wireless/ath/ath5k/base.c
++++ b/drivers/net/wireless/ath/ath5k/base.c
+@@ -1835,7 +1835,7 @@
+ 	struct ath5k_hw *ah = from_tasklet(ah, t, txtq);
+ 
+ 	for (i = 0; i < AR5K_NUM_TX_QUEUES; i++)
+-		if (ah->txqs[i].setup && (ah->ah_txq_isr_txok_all & BIT(i)))
++		if (ah->txqs[i].setup)
+ 			ath5k_tx_processq(ah, &ah->txqs[i]);
+ 
+ 	ah->tx_pending = false;
+--- a/drivers/net/wireless/ath/regd.c
++++ b/drivers/net/wireless/ath/regd.c
+@@ -37,7 +37,7 @@
+ 
+ /* We enable active scan on these a case by case basis by regulatory domain */
+ #define ATH_2GHZ_CH12_13	REG_RULE(2467-10, 2472+10, 40, 0, 20,\
+-					 NL80211_RRF_NO_IR)
++					 0)
+ #define ATH_2GHZ_CH14		REG_RULE(2484-10, 2484+10, 40, 0, 20,\
+ 					 NL80211_RRF_NO_IR | \
+ 					 NL80211_RRF_NO_OFDM)
+--- a/net/wireless/reg.c
++++ b/net/wireless/reg.c
+@@ -249,7 +249,7 @@
+ 		REG_RULE(2412-10, 2462+10, 40, 6, 20, 0),
+ 		/* IEEE 802.11b/g, channels 12..13. */
+ 		REG_RULE(2467-10, 2472+10, 20, 6, 20,
+-			NL80211_RRF_NO_IR | NL80211_RRF_AUTO_BW),
++			NL80211_RRF_AUTO_BW),
+ 		/* IEEE 802.11 channel 14 - Only JP enables
+ 		 * this and for 802.11b only */
+ 		REG_RULE(2484-10, 2484+10, 20, 6, 20,
