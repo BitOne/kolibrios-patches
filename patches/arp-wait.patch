@@ -1,0 +1,153 @@
+From 20ef5dadabd2d5948b01e5f6c240fc3e3aa90795 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 07:39:38 +0100
+Subject: [PATCH 1/2] kernel/network: repeat the ARP request until a reply
+ comes
+
+The kernel asked once for a MAC address, then waited 20 s. One lost
+frame made the host unreachable for that time.
+Ask again every 0.64 s, and give up after 3.2 s.
+---
+ kernel/trunk/network/ARP.inc | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/trunk/network/ARP.inc b/kernel/trunk/network/ARP.inc
+index f89b6be1c..8318b547d 100644
+--- a/kernel/trunk/network/ARP.inc
++++ b/kernel/trunk/network/ARP.inc
+@@ -22,7 +22,7 @@ ARP_VALID_MAPPING       = 1
+ ARP_AWAITING_RESPONSE   = 2
+ ARP_RESPONSE_TIMEOUT    = 3
+ 
+-ARP_REQUEST_TTL         = 31          ; 20 s
++ARP_REQUEST_TTL         = 5           ; 3.2 s, the request is repeated every 0.64 s
+ ARP_ENTRY_TTL           = 937         ; 600 s
+ ARP_STATIC_ENTRY        = -1
+ 
+@@ -145,6 +145,16 @@ local   .exit
+         dec     [esi + ARP_entry.TTL]
+         jz      .time_out
+ 
++        cmp     [esi + ARP_entry.Status], ARP_AWAITING_RESPONSE
++        jne     .next
++
++; No reply yet: the request or the reply may be lost, ask again
++        push    esi edi ecx
++        mov     eax, [esi + ARP_entry.IP]
++        mov     ebx, [net_device_list + 4*edi]
++        call    arp_output_request
++        pop     ecx edi esi
++
+   .next:
+         add     esi, sizeof.ARP_entry
+         dec     ecx
+
+From cae48720308355d59e568f9b35e7188f405f4e5a Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 07:40:04 +0100
+Subject: [PATCH 2/2] kernel/network: do not block the kernel while waiting for
+ ARP
+
+arp_ip_to_mac waited for the reply in a busy loop, in any thread.
+
+- In the main loop (delayed ACK) the wait never ended when no reply
+  came, because the main loop also times out the ARP entries. The
+  whole desktop froze.
+- In the TCP threads it stopped all connections.
+- In a program it kept the CPU busy for up to 20 s.
+
+Kernel threads now get an error at once, and TCP sends the segment
+again later. Programs sleep between two checks, for 4 s at most.
+---
+ kernel/trunk/network/ARP.inc | 31 ++++++++++++++++++++++++-------
+ 1 file changed, 24 insertions(+), 7 deletions(-)
+
+diff --git a/kernel/trunk/network/ARP.inc b/kernel/trunk/network/ARP.inc
+index 8318b547d..842d25144 100644
+--- a/kernel/trunk/network/ARP.inc
++++ b/kernel/trunk/network/ARP.inc
+@@ -24,6 +24,7 @@ ARP_RESPONSE_TIMEOUT    = 3
+ 
+ ARP_REQUEST_TTL         = 5           ; 3.2 s, the request is repeated every 0.64 s
+ ARP_ENTRY_TTL           = 937         ; 600 s
++ARP_WAIT_MAX            = 400         ; 4 s, in timer ticks
+ ARP_STATIC_ENTRY        = -1
+ 
+ ARP_REQ_OPCODE          = 0x0100      ; request
+@@ -519,6 +520,11 @@ arp_del_entry:
+ ;       ebx = last four bytes of mac on success                   ;
+ ;       edi = unchanged                                           ;
+ ;                                                                 ;
++; When the MAC is not known yet, a program sleeps until the reply ;
++; comes. A kernel thread gets an error at once: the main loop     ;
++; times out the ARP entries and must never wait for one, and the  ;
++; TCP threads serve all the sockets. TCP sends the segment again. ;
++;                                                                 ;
+ ;-----------------------------------------------------------------;
+ align 4
+ arp_ip_to_mac:
+@@ -531,9 +537,12 @@ arp_ip_to_mac:
+         cmp     eax, 0xffffffff
+         je      .broadcast
+ 
++        push    [timer_ticks]           ; start of the wait
++
+ ;--------------------------------
+ ; Try to find the IP in ARP_table
+ 
++  .scan:
+         mov     ecx, [ARP_entries + edi]
+         test    ecx, ecx
+         jz      .not_in_list
+@@ -575,10 +584,12 @@ arp_ip_to_mac:
+ ; Now send a request packet on the network
+         pop     edi eax                 ; IP in eax, device number in ebx, for ARP_output_request
+ 
+-        push    esi edi
++        push    eax edi
+         mov     ebx, [net_device_list + edi]
+         call    arp_output_request
+-        pop     edi esi
++        pop     edi eax
++        jmp     .scan
++
+   .found_it:
+         cmp     [esi + ARP_entry.Status], ARP_VALID_MAPPING             ; Does it have a MAC assigned?
+         je      .valid
+@@ -587,11 +598,15 @@ if ARP_BLOCK
+ 
+         cmp     [esi + ARP_entry.Status], ARP_AWAITING_RESPONSE         ; Are we waiting for reply from remote end?
+         jne     .give_up
+-        push    esi
+-        mov     esi, 10                 ; wait 10 ms
+-        call    delay_ms
+-        pop     esi
+-        jmp     .found_it               ; now check again
++        cmp     [current_process], sys_proc
++        je      .give_up
++        mov     ecx, [timer_ticks]
++        sub     ecx, [esp]
++        cmp     ecx, ARP_WAIT_MAX       ; the main loop may be waiting for a lock of the caller
++        jae     .give_up
++        mov     ebx, 1                  ; sleep 10 ms
++        call    delay_hs
++        jmp     .scan                   ; the entry may have moved, search again
+ 
+ else
+ 
+@@ -603,6 +618,7 @@ end if
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "ARP_IP_to_MAC: found MAC\n"
+         movzx   eax, word[esi + ARP_entry.MAC]
+         mov     ebx, dword[esi + ARP_entry.MAC + 2]
++        add     esp, 4
+         ret
+ 
+   .full:
+@@ -610,6 +626,7 @@ end if
+         add     esp, 8
+   .give_up:
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "ARP_IP_to_MAC: entry has no valid mapping!\n"
++        add     esp, 4
+         mov     eax, -1
+         ret
+ 

@@ -2,17 +2,18 @@
 
 These patches have nothing to do with wifi or the Eee PC. They fix problems in KolibriOS itself.
 They apply to the KolibriOS sources of 2026-12-22, commit `07c49623`. Each file holds one fix as a commit with its
-message, ready for a pull request:
+message, ready for a pull request (`arp-wait.patch` holds two commits):
 
     cd kolibrios
     git am --keep-cr .../patches/tcp-retransmit.patch
 
-`patch -p1` works too. They do not depend on each other. The three kernel patches can be applied together, in any order.
+`patch -p1` works too. They do not depend on each other. The four kernel patches can be applied together, in any order.
 
 | Patch | Changes | Problem it fixes |
 |---|---|---|
 | `refused-connection.patch` | kernel, TCP | A refused connection crashes the program, then the system |
 | `tcp-retransmit.patch` | kernel, TCP | A lost packet can block a connection for ever |
+| `arp-wait.patch` | kernel, ARP | The desktop freezes for ever when the router does not answer at the wrong moment |
 | `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
 | `dhcp-resend.patch` | `@ZEROCONF` | No network address if the first requests get no answer |
 | `vidintel-panel.patch` | `VIDINTEL.SYS` | Wrong screen size on Intel 915GM and 945GM laptops |
@@ -40,6 +41,21 @@ last one.
 
 Test: screen copies over a connection that loses packets ([`tests/tcp_loss.py`](https://github.com/BitOne/kolibrios-eeepc701/blob/main/tests/tcp_loss.py) in kolibrios-eeepc701). Without the patch the connection stops
 after 2 lost packets, at 0.3% and at 2% loss. With the patch it keeps working at 0.3%, 2% and 8%.
+
+## arp-wait.patch
+
+To send a packet the kernel needs the hardware address of the router. It asked for it once, then waited up to 20
+seconds in a busy loop, in any thread:
+
+- In the main loop of the system the wait never ended, because the same loop counts the time. The desktop froze.
+- In a program the CPU was fully busy until the end of the wait.
+
+The first commit asks again every 0.64 second and gives up after about 3 seconds. In the second commit, kernel threads
+do not wait, and TCP sends the data again later. Programs sleep while they wait.
+
+Test: QEMU on a Linux network interface that stops answering address requests. Without the patch the desktop is dead
+and stays dead when the answers come back. With it the menu opens and the network works again after 2 to 3 seconds. The
+CPU use of a program that calls a missing machine goes from 100% to 0%.
 
 ## hardware-reset.patch
 
