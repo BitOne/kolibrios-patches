@@ -1,3 +1,6 @@
+> The code of this repository was written by AI under human supervision, except the files that come from Linux (see
+> [Licences](#licences)).
+
 # Patches and wifi for KolibriOS
 
 Fixes for problems in KolibriOS, and wifi with WPA2, which KolibriOS does not have. Nothing here is tied to one
