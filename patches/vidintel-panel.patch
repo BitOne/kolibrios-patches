@@ -1,6 +1,22 @@
---- a/drivers/video/vidintel.asm	2026-12-30 17:39:44.295760449 +0100
-+++ b/drivers/video/vidintel.asm	2026-12-30 17:39:44.312759532 +0100
-@@ -37,6 +37,13 @@
+From dfd353f08f54d0db209ea1ceb87bf6020c544e72 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 07:43:47 +0100
+Subject: [PATCH] drivers/vidintel: find the panel size on 915GM and 945GM
+
+The driver gave up when the panel did not report its size, which is
+normal on small laptops. Read the size from the timing that the BIOS
+has set, and find out which pipe and plane it uses.
+Change nothing if the state is unknown, or if the pixel size is not
+the one the kernel draws.
+---
+ drivers/video/vidintel.asm | 145 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 145 insertions(+)
+
+diff --git a/drivers/video/vidintel.asm b/drivers/video/vidintel.asm
+index 6f72cce76..94bc16f0c 100644
+--- a/drivers/video/vidintel.asm
++++ b/drivers/video/vidintel.asm
+@@ -37,6 +37,13 @@ START:
  if use_predefined_mode = 0
          call    DetectMode
  end if
@@ -14,7 +30,7 @@
          cmp     [width], 0
          jz      .return0_cleanup
  ; 3. Set the detected mode.
-@@ -263,6 +270,95 @@
+@@ -263,6 +270,95 @@ ResetGMBus:
          ret
  end if
  
@@ -110,7 +126,7 @@
  ; set resolution [width]*[height]
  SetMode:
  ; 1. Program the registers of videocard.
-@@ -351,6 +447,17 @@
+@@ -351,6 +447,17 @@ end if
          dec     edx
          jnz     .dis1
  .not_disabled:
@@ -128,7 +144,7 @@
          sti
          jmp     .return
  .disabled:
-@@ -364,6 +471,37 @@
+@@ -364,6 +471,37 @@ end if
          jz      @f
          add     edx, 1000h
  @@:
@@ -166,7 +182,7 @@
          mov     eax, [width]
          dec     eax
          shl     eax, 16
-@@ -382,6 +520,7 @@
+@@ -382,6 +520,7 @@ end if
          or      byte [edx+1000Bh], 80h          ; PIPEACONF: enable pipe
  ;       and     byte [edx+1000Ah], not 0Ch      ; PIPEACONF: enable Display+Cursor Planes
          or      byte [edx+10183h], 80h          ; DSPACNTR: enable Display Plane A
@@ -174,7 +190,7 @@
          sti
  ; 2. Notify the kernel that resolution has changed.
          invoke  GetDisplay
-@@ -407,6 +546,8 @@
+@@ -407,6 +546,8 @@ pciid_text      db      '0000'
                  db      ', which is ', 0
  knownmsg        db      'known',13,10,0
  unknownmsg      db      'unknown',13,10,0
@@ -183,7 +199,7 @@
  
  if DEBUG
  edidmsg         db      'EDID successfully read:',13,10
-@@ -464,4 +605,8 @@
+@@ -464,4 +605,8 @@ pciids_num = ($ - pciids) / 2
  
  align 4
  deviceType      dd      ?

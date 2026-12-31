@@ -1,7 +1,28 @@
-diff -ur a/kernel/trunk/network/tcp_input.inc b/kernel/trunk/network/tcp_input.inc
---- a/kernel/trunk/network/tcp_input.inc	2026-12-30 18:04:32.362671586 +0100
-+++ b/kernel/trunk/network/tcp_input.inc	2026-12-30 18:04:32.372713067 +0100
-@@ -546,9 +546,9 @@
+From 7c513e1955f65fb87fcb271d339cafe62cb3018a Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 07:43:47 +0100
+Subject: [PATCH] kernel/network: send lost TCP data again
+
+One lost packet at the wrong moment blocked a connection for ever:
+
+- t_rxtcur, the waiting time, was never set.
+- The timer was not started again when only a part of the data was
+  acknowledged.
+- When the timer ended, tcp_output found nothing new to send.
+
+Send again from the first unacknowledged byte, wait twice as long
+after each attempt, and close the connection after the last one.
+---
+ kernel/trunk/network/tcp_input.inc |   6 +-
+ kernel/trunk/network/tcp_subr.inc  |   1 +
+ kernel/trunk/network/tcp_timer.inc | 145 ++++++++++++++++++++++++++++-
+ 3 files changed, 147 insertions(+), 5 deletions(-)
+
+diff --git a/kernel/trunk/network/tcp_input.inc b/kernel/trunk/network/tcp_input.inc
+index b99bdc491..21265c0aa 100644
+--- a/kernel/trunk/network/tcp_input.inc
++++ b/kernel/trunk/network/tcp_input.inc
+@@ -546,9 +546,9 @@ endl
          mov     eax, [edx + TCP_header.AckNumber]
          mov     [ebx + TCP_SOCKET.SND_UNA], eax
  
@@ -13,7 +34,7 @@ diff -ur a/kernel/trunk/network/tcp_input.inc b/kernel/trunk/network/tcp_input.i
  
  ; Unlock the socket
  
-@@ -1138,6 +1138,8 @@
+@@ -1138,6 +1138,8 @@ endl
  ; If all outstanding data is acked, stop retransmit timer and remember to restart (more output or persist)
  ; If there is more data to be acked, restart retransmit timer, using current (possible backed-off) value.
  
@@ -22,10 +43,11 @@ diff -ur a/kernel/trunk/network/tcp_input.inc b/kernel/trunk/network/tcp_input.i
          mov     eax, [ebx + TCP_SOCKET.SND_MAX]
          cmp     eax, [edx + TCP_header.AckNumber]
          jne     .more_data
-diff -ur a/kernel/trunk/network/tcp_subr.inc b/kernel/trunk/network/tcp_subr.inc
---- a/kernel/trunk/network/tcp_subr.inc	2026-12-30 18:04:32.364356665 +0100
-+++ b/kernel/trunk/network/tcp_subr.inc	2026-12-30 18:04:32.372480366 +0100
-@@ -96,6 +96,7 @@
+diff --git a/kernel/trunk/network/tcp_subr.inc b/kernel/trunk/network/tcp_subr.inc
+index 95a045d20..eb681cd2a 100644
+--- a/kernel/trunk/network/tcp_subr.inc
++++ b/kernel/trunk/network/tcp_subr.inc
+@@ -96,6 +96,7 @@ macro   tcp_init_socket socket {
          mov     [socket + TCP_SOCKET.t_srtt], TCP_time_srtt_default
          mov     [socket + TCP_SOCKET.t_rttvar], TCP_time_rtt_default * 4
          mov     [socket + TCP_SOCKET.t_rttmin], TCP_time_re_min
@@ -33,10 +55,11 @@ diff -ur a/kernel/trunk/network/tcp_subr.inc b/kernel/trunk/network/tcp_subr.inc
  ;;; TODO: TCP_time_rangeset
  
          mov     [socket + TCP_SOCKET.SND_CWND], TCP_max_win shl TCP_max_winshift
-diff -ur a/kernel/trunk/network/tcp_timer.inc b/kernel/trunk/network/tcp_timer.inc
---- a/kernel/trunk/network/tcp_timer.inc	2026-12-30 18:04:32.360157258 +0100
-+++ b/kernel/trunk/network/tcp_timer.inc	2026-12-30 18:04:32.372768382 +0100
-@@ -99,9 +99,13 @@
+diff --git a/kernel/trunk/network/tcp_timer.inc b/kernel/trunk/network/tcp_timer.inc
+index 4f37aa1f2..3b0e34b81 100644
+--- a/kernel/trunk/network/tcp_timer.inc
++++ b/kernel/trunk/network/tcp_timer.inc
+@@ -99,9 +99,13 @@ proc tcp_timer_640ms
  
          DEBUGF  DEBUG_NETWORK_VERBOSE, "socket %x: Retransmission timer expired\n", eax
  
@@ -53,10 +76,11 @@ diff -ur a/kernel/trunk/network/tcp_timer.inc b/kernel/trunk/network/tcp_timer.i
  
    .check_more2:
          test    [eax + TCP_SOCKET.timer_flags], timer_flag_keepalive
-@@ -175,6 +179,141 @@
+@@ -174,6 +178,141 @@ proc tcp_timer_640ms
+ endp
  
  
- ;-----------------------------------------------------------------;
++;-----------------------------------------------------------------;
 +;                                                                 ;
 +; tcp_restart_retransmit: New data was acknowledged. Stop the     ;
 +; retransmission timer, or restart it when more data is waiting.  ;
@@ -191,7 +215,6 @@ diff -ur a/kernel/trunk/network/tcp_timer.inc b/kernel/trunk/network/tcp_timer.i
 +        ret
 +
 +
-+;-----------------------------------------------------------------;
+ ;-----------------------------------------------------------------;
  ;                                                                 ;
  ; TCP_cancel_timers                                               ;
- ;                                                                 ;

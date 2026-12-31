@@ -1,6 +1,24 @@
+From 7db873d3457ad073b6790ee1fac0d6b8cd9c9c2b Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 07:43:46 +0100
+Subject: [PATCH] kernel/network: keep the socket when a connection is refused
+
+The kernel freed the socket while connect still used it. The program
+crashed. 3 s later the connect timer used the freed memory too, and
+the main process of the kernel crashed.
+
+- Mark the socket as closed, the program frees it.
+- Stop the connect timer in every case.
+---
+ kernel/trunk/network/tcp_input.inc | 15 ++++++-------
+ kernel/trunk/network/tcp_usreq.inc | 34 +++++++++++++++++++++++++++++-
+ 2 files changed, 40 insertions(+), 9 deletions(-)
+
+diff --git a/kernel/trunk/network/tcp_input.inc b/kernel/trunk/network/tcp_input.inc
+index b99bdc491..c540068a3 100644
 --- a/kernel/trunk/network/tcp_input.inc
 +++ b/kernel/trunk/network/tcp_input.inc
-@@ -1422,14 +1422,13 @@
+@@ -1422,14 +1422,13 @@ endl
          test    [edx + TCP_header.Flags], TH_ACK
          jz      .drop
  
@@ -22,9 +40,11 @@
         @@:
  
  ;-----------------------------------------------------------------------------------
+diff --git a/kernel/trunk/network/tcp_usreq.inc b/kernel/trunk/network/tcp_usreq.inc
+index 053dd32a6..52950e4ef 100644
 --- a/kernel/trunk/network/tcp_usreq.inc
 +++ b/kernel/trunk/network/tcp_usreq.inc
-@@ -221,12 +221,14 @@
+@@ -221,12 +221,14 @@ tcp_connect:
  
    .timeout:
          mov     eax, [esp+4]
@@ -39,7 +59,7 @@
          mov     ebx, [eax + SOCKET.errorcode]
          mov     [eax + SOCKET.errorcode], 0                     ; Clear the error, we only need to send it to the caller once
          xor     eax, eax
-@@ -234,6 +236,36 @@
+@@ -234,6 +236,36 @@ tcp_connect:
          ret
  
    .established:

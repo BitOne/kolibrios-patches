@@ -1,12 +1,13 @@
 # Fixes for KolibriOS
 
 These patches have nothing to do with wifi or the Eee PC. They fix problems in KolibriOS itself.
-They apply to the KolibriOS sources of 2026-12-22, commit `07c49623`, with `patch -p1`:
+They apply to the KolibriOS sources of 2026-12-22, commit `07c49623`. Each file holds one fix as a commit with its
+message, ready for a pull request:
 
     cd kolibrios
-    patch -p1 < .../patches/tcp-retransmit.patch
+    git am --keep-cr .../patches/tcp-retransmit.patch
 
-They do not depend on each other. The three kernel patches can be applied together, in any order.
+`patch -p1` works too. They do not depend on each other. The three kernel patches can be applied together, in any order.
 
 | Patch | Changes | Problem it fixes |
 |---|---|---|

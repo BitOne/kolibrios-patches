@@ -1,6 +1,21 @@
---- a/kernel/trunk/boot/shutdown.inc	2026-12-30 17:25:48.549301810 +0100
-+++ b/kernel/trunk/boot/shutdown.inc	2026-12-30 17:25:48.573821378 +0100
-@@ -164,6 +164,25 @@
+From 5644d46607ad12447f3522fbd1cc89c70a5f810b Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 07:43:47 +0100
+Subject: [PATCH] kernel: reset the whole machine at restart on Intel chipsets
+
+The kernel restarted with a jump into the BIOS. The devices were not
+reset, and some machines hung.
+On Intel chipsets, use the reset control register (port 0xCF9) first.
+Other machines restart as before.
+---
+ kernel/trunk/boot/shutdown.inc | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/kernel/trunk/boot/shutdown.inc b/kernel/trunk/boot/shutdown.inc
+index c895f5f3e..9f32d1b7c 100644
+--- a/kernel/trunk/boot/shutdown.inc
++++ b/kernel/trunk/boot/shutdown.inc
+@@ -164,6 +164,25 @@ do_acpi_power_off:
  not_power_off:
          cmp     [BOOT.shutdown_type], SYSTEM_REBOOT
          jnz     not_reboot
