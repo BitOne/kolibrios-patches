@@ -1,4 +1,4 @@
-From 7c513e1955f65fb87fcb271d339cafe62cb3018a Mon Sep 17 00:00:00 2001
+From d49de17657e49a8c35d0d997ae098b78b9503657 Mon Sep 17 00:00:00 2001
 From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 07:43:47 +0100
 Subject: [PATCH] kernel/network: send lost TCP data again
@@ -12,6 +12,8 @@ One lost packet at the wrong moment blocked a connection for ever:
 
 Send again from the first unacknowledged byte, wait twice as long
 after each attempt, and close the connection after the last one.
+
+Assisted-by: Claude
 ---
  kernel/trunk/network/tcp_input.inc |   6 +-
  kernel/trunk/network/tcp_subr.inc  |   1 +

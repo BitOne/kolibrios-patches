@@ -1,4 +1,4 @@
-From 5644d46607ad12447f3522fbd1cc89c70a5f810b Mon Sep 17 00:00:00 2001
+From 7e265eee2a4d01823401e9d9fce5bd99f4a03e4d Mon Sep 17 00:00:00 2001
 From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 07:43:47 +0100
 Subject: [PATCH] kernel: reset the whole machine at restart on Intel chipsets
@@ -7,6 +7,8 @@ The kernel restarted with a jump into the BIOS. The devices were not
 reset, and some machines hung.
 On Intel chipsets, use the reset control register (port 0xCF9) first.
 Other machines restart as before.
+
+Assisted-by: Claude
 ---
  kernel/trunk/boot/shutdown.inc | 19 +++++++++++++++++++
  1 file changed, 19 insertions(+)

@@ -1,10 +1,12 @@
-From 3f054c95549d3008720f0ebceb2cf98e38e3c9b5 Mon Sep 17 00:00:00 2001
+From 02431d7c3c8e3735293b4273b860cb62820e039d Mon Sep 17 00:00:00 2001
 From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 07:43:47 +0100
 Subject: [PATCH] apps/zeroconf: fix the wait for a DHCP reply
 
 The time since the last request was computed with the wrong sign, so
 the program often stopped asking when the first requests got no reply.
+
+Assisted-by: Claude
 ---
  programs/network/zeroconf/zeroconf.asm | 4 ++--
  1 file changed, 2 insertions(+), 2 deletions(-)

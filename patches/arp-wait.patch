@@ -1,4 +1,4 @@
-From 20ef5dadabd2d5948b01e5f6c240fc3e3aa90795 Mon Sep 17 00:00:00 2001
+From c11f97491802bfff42971cc2296b3150c2f3e6d9 Mon Sep 17 00:00:00 2001
 From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 07:39:38 +0100
 Subject: [PATCH 1/2] kernel/network: repeat the ARP request until a reply
@@ -7,6 +7,8 @@ Subject: [PATCH 1/2] kernel/network: repeat the ARP request until a reply
 The kernel asked once for a MAC address, then waited 20 s. One lost
 frame made the host unreachable for that time.
 Ask again every 0.64 s, and give up after 3.2 s.
+
+Assisted-by: Claude
 ---
  kernel/trunk/network/ARP.inc | 12 +++++++++++-
  1 file changed, 11 insertions(+), 1 deletion(-)
@@ -42,7 +44,7 @@ index f89b6be1c..8318b547d 100644
          add     esi, sizeof.ARP_entry
          dec     ecx
 
-From cae48720308355d59e568f9b35e7188f405f4e5a Mon Sep 17 00:00:00 2001
+From 55927481ebafbc76bb06866c3bd6f0eff35ecf4d Mon Sep 17 00:00:00 2001
 From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 07:40:04 +0100
 Subject: [PATCH 2/2] kernel/network: do not block the kernel while waiting for
@@ -58,6 +60,8 @@ arp_ip_to_mac waited for the reply in a busy loop, in any thread.
 
 Kernel threads now get an error at once, and TCP sends the segment
 again later. Programs sleep between two checks, for 4 s at most.
+
+Assisted-by: Claude
 ---
  kernel/trunk/network/ARP.inc | 31 ++++++++++++++++++++++++-------
  1 file changed, 24 insertions(+), 7 deletions(-)

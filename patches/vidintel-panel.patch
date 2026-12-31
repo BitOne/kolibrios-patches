@@ -1,4 +1,4 @@
-From dfd353f08f54d0db209ea1ceb87bf6020c544e72 Mon Sep 17 00:00:00 2001
+From 0a8e2b8083347517253dd1d73ecbead320b0c049 Mon Sep 17 00:00:00 2001
 From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 07:43:47 +0100
 Subject: [PATCH] drivers/vidintel: find the panel size on 915GM and 945GM
@@ -8,6 +8,8 @@ normal on small laptops. Read the size from the timing that the BIOS
 has set, and find out which pipe and plane it uses.
 Change nothing if the state is unknown, or if the pixel size is not
 the one the kernel draws.
+
+Assisted-by: Claude
 ---
  drivers/video/vidintel.asm | 145 +++++++++++++++++++++++++++++++++++++
  1 file changed, 145 insertions(+)

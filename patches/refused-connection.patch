@@ -1,4 +1,4 @@
-From 7db873d3457ad073b6790ee1fac0d6b8cd9c9c2b Mon Sep 17 00:00:00 2001
+From b6e9ee54df1296cbea408bb8c66ed847c0f2464d Mon Sep 17 00:00:00 2001
 From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 07:43:46 +0100
 Subject: [PATCH] kernel/network: keep the socket when a connection is refused
@@ -9,6 +9,8 @@ the main process of the kernel crashed.
 
 - Mark the socket as closed, the program frees it.
 - Stop the connect timer in every case.
+
+Assisted-by: Claude
 ---
  kernel/trunk/network/tcp_input.inc | 15 ++++++-------
  kernel/trunk/network/tcp_usreq.inc | 34 +++++++++++++++++++++++++++++-
