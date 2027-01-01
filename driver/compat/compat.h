@@ -100,7 +100,7 @@ void sort(void *base, size_t num, size_t size,
 #define KERN_WARNING "warn: "
 #define KERN_ERR "error: "
 #define pr_warn(fmt, ...) drv_log("warn: " fmt, ##__VA_ARGS__)
-#define net_ratelimit() 1
+#define net_ratelimit() 0
 #define dev_printk(level, dev, fmt, ...) drv_log(level fmt, ##__VA_ARGS__)
 #define READ_ONCE(x) (*(const volatile __typeof__(x) *)&(x))
 #define ECANCELED 125

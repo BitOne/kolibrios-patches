@@ -349,18 +349,24 @@ static void rx_poll(void)
 	}
 }
 
-/** Handle the causes of the last interrupts. Returns them. */
+/**
+ * Handle and clear the causes of the last interrupts. Returns them. The status is read without a look at the
+ * pending register: that one stays 0 while the interrupt handler keeps the interrupts of the card off.
+ */
 static u32 card_events(void)
 {
 	enum ath5k_int st;
 	u32 causes = 0;
 	int loops = 20;
 
-	while (loops-- && ath5k_hw_is_intr_pending(&hw)) {
+	while (loops--) {
 		if (ath5k_hw_get_isr(&hw, &st) || st == AR5K_INT_NOCARD) {
 			need_reset = 1;
 			return causes;
 		}
+		st &= hw.imask & ~AR5K_INT_GLOBAL;
+		if (!st)
+			break;
 		causes |= st;
 		if (st & AR5K_INT_FATAL) {
 			drv_log("bus error, resetting\n");
