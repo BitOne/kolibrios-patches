@@ -1,0 +1,31 @@
+From fc378fe3e1db960ecd49282dc599a31bff38f759 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 13:22:33 +0100
+Subject: [PATCH] kernel/network: queue more received TCP segments
+
+A computer may send 128 KB before it waits for an answer, which is
+about 90 segments. The queue of received segments had room for 50, so
+the kernel dropped some when they came fast, and the sender had to
+send them again.
+
+Assisted-by: Claude
+---
+ kernel/trunk/network/tcp.inc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kernel/trunk/network/tcp.inc b/kernel/trunk/network/tcp.inc
+index f9e7d666b..c0e7ff75a 100644
+--- a/kernel/trunk/network/tcp.inc
++++ b/kernel/trunk/network/tcp.inc
+@@ -95,7 +95,7 @@ TCP_RTTVAR_SHIFT        = 2
+ 
+ TCP_PAWS_IDLE           = 24*24*60*60*100       ; 24 days, in 1/100 seconds
+ 
+-TCP_QUEUE_SIZE          = 50
++TCP_QUEUE_SIZE          = 200
+ 
+ TCP_ISSINCR             = 128000
+ 
+-- 
+2.53.0
+

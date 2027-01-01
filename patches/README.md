@@ -2,17 +2,19 @@
 
 These patches have nothing to do with wifi or the Eee PC. They fix problems in KolibriOS itself.
 They apply to the KolibriOS sources of 2026-12-22, commit `07c49623`. Each file holds one fix as a commit with its
-message, ready for a pull request (`arp-wait.patch` holds two commits):
+message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` hold two commits):
 
     cd kolibrios
     git am --keep-cr .../patches/tcp-retransmit.patch
 
-`patch -p1` works too. They do not depend on each other. The five kernel patches can be applied together, in any order.
+`patch -p1` works too. They do not depend on each other. The seven kernel patches can be applied together, in any order.
 
 | Patch | Changes | Problem it fixes |
 |---|---|---|
 | `refused-connection.patch` | kernel, TCP | A refused connection crashes the program, then the system |
 | `tcp-retransmit.patch` | kernel, TCP | A lost packet can block a connection for ever |
+| `tcp-reassembly.patch` | kernel, TCP | Downloads are slow when packets get lost |
+| `tcp-queue.patch` | kernel, TCP | The kernel drops packets that come fast |
 | `arp-wait.patch` | kernel, ARP | The desktop freezes for ever when the router does not answer at the wrong moment |
 | `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
 | `ide-lba28-dma.patch` | kernel, IDE | Small disks are about ten times too slow |
@@ -44,6 +46,21 @@ last one.
 
 Test: screen copies over a connection that loses packets ([`tests/tcp_loss.py`](https://github.com/BitOne/kolibrios-eeepc701/blob/main/tests/tcp_loss.py) in kolibrios-eeepc701). Without the patch the connection stops
 after 2 lost packets, at 0.3% and at 2% loss. With the patch it keeps working at 0.3%, 2% and 8%.
+
+## tcp-reassembly.patch
+
+When a packet was lost, the kernel threw away all the packets that came after it, and the other side had to send them
+again. The patch keeps them until the lost one comes. It is not our work: it is the branch `kernel-tcp-reassembly-queue`
+of the KolibriOS repository, by leency, which is not in the main branch yet.
+
+Test: a download in QEMU with 2% of the packets lost goes from 75 to 773 KB/s.
+
+## tcp-queue.patch
+
+Another computer may send about 90 packets before it waits for an answer. The kernel had room for 50 and dropped the
+others. The patch makes room for 200.
+
+Test: a download in QEMU goes from 2.2 to 10.7 MB/s with `tcp-reassembly.patch`, and the kernel drops no packet.
 
 ## arp-wait.patch
 
