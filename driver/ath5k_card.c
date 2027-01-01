@@ -148,7 +148,10 @@ static void rx_start(void)
 	ath5k_hw_start_rx_pcu(&hw);
 }
 
-/** Reset the chip on the given channel and start receiving. Pending transmits are dropped. */
+/**
+ * Reset the chip on the given channel and start receiving. Pending transmits are dropped. The power table is
+ * computed again each time, because only that writes the limits of its curves.
+ */
 static int chip_reset(struct ieee80211_channel *c, bool skip_pcu)
 {
 	int ani = hw.ani_state.ani_mode, ret;
@@ -162,6 +165,7 @@ static int chip_reset(struct ieee80211_channel *c, bool skip_pcu)
 	ath5k_hw_stop_rx_pcu(&hw);
 	ath5k_hw_dma_stop(&hw);
 	hw.curchan = c;
+	hw.ah_txpower.txp_setup = false;
 	ret = ath5k_hw_reset(&hw, NL80211_IFTYPE_STATION, c, false, skip_pcu);
 	if (ret) {
 		drv_log("chip reset failed (%d)\n", ret);

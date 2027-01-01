@@ -3221,7 +3221,7 @@ ath5k_write_pwr_to_pdadc_table(struct ath5k_hw *ah, u8 ee_mode)
 	 * curves. If we don't honor their settings we 'll get a
 	 * 5dB (1 * gain overlap ?) drop.
 	 */
-	reg |= AR5K_REG_SM(pdcurves, AR5K_PHY_TPC_RG1_NUM_PD_GAIN);
+	reg |= AR5K_REG_SM(pdcurves - 1, AR5K_PHY_TPC_RG1_NUM_PD_GAIN);
 
 	switch (pdcurves) {
 	case 3:
