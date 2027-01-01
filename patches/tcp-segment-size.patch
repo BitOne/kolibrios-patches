@@ -1,0 +1,56 @@
+From 937b51087bebbde5f414c32e5d8315d4cf6f3d41 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 13:55:56 +0100
+Subject: [PATCH] kernel/network: fill TCP segments completely
+
+tcp_output compared the size of the segment with its TCP header to the
+maximum segment size, which does not include this header. Each full
+segment was 20 bytes too short.
+
+The default size, for computers that do not announce one, was 1480 to
+make up for it. It is now 1460, so the packet still fits in 1500 bytes.
+
+Assisted-by: Claude
+---
+ kernel/trunk/network/tcp.inc        | 2 +-
+ kernel/trunk/network/tcp_output.inc | 7 +++++--
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/kernel/trunk/network/tcp.inc b/kernel/trunk/network/tcp.inc
+index f9e7d666b..696bac349 100644
+--- a/kernel/trunk/network/tcp.inc
++++ b/kernel/trunk/network/tcp.inc
+@@ -84,7 +84,7 @@ TCP_max_win             = 65535
+ 
+ TCP_re_xmit_thresh      = 3
+ 
+-TCP_mss_default         = 1480        ; default max segment size
++TCP_mss_default         = 1460        ; default max segment size
+ 
+ ; smoothed round trip time and estimated variance are stored as fixed point numbers,
+ ; shifted by the value below.
+diff --git a/kernel/trunk/network/tcp_output.inc b/kernel/trunk/network/tcp_output.inc
+index d80851142..a8da3e859 100644
+--- a/kernel/trunk/network/tcp_output.inc
++++ b/kernel/trunk/network/tcp_output.inc
+@@ -411,12 +411,15 @@ endl
+ 
+ ;---------------------------------------------
+ ; check if we don't exceed the max segment size
++; (it counts the options and the data, but not the TCP header)
+ 
+         add     esi, edi                        ; total TCP segment size
+-        cmp     esi, [eax + TCP_SOCKET.t_maxseg]
++        mov     ecx, [eax + TCP_SOCKET.t_maxseg]
++        add     ecx, sizeof.TCP_header
++        cmp     esi, ecx
+         jbe     .no_overflow
+ 
+-        mov     esi, [eax + TCP_SOCKET.t_maxseg]
++        mov     esi, ecx
+         or      [temp_bits], TCP_BIT_SENDALOT
+   .no_overflow:
+ 
+-- 
+2.53.0
+

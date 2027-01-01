@@ -1,0 +1,50 @@
+From 2179129d0603f02d4aaa3249b32d027183b3fc98 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 13:55:56 +0100
+Subject: [PATCH] kernel/network: keep the socket locked while sending TCP data
+
+When tcp_output had more than one segment to send, it unlocked the
+socket after the first one and went on without the lock. A received
+segment could then run tcp_output at the same time. Both changed
+SND_NXT, so data was missing and the connection waited for the
+retransmission timer, about one second each time.
+
+Assisted-by: Claude
+---
+ kernel/trunk/network/tcp_output.inc | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/kernel/trunk/network/tcp_output.inc b/kernel/trunk/network/tcp_output.inc
+index d80851142..010157d51 100644
+--- a/kernel/trunk/network/tcp_output.inc
++++ b/kernel/trunk/network/tcp_output.inc
+@@ -699,6 +699,13 @@ endl
+ 
+         and     [eax + TCP_SOCKET.t_flags], not (TF_ACKNOW + TF_DELACK)
+ 
++;-----------------------------
++; Check if we need more output
++; The socket stays locked: a received segment may call tcp_output too
++
++        test    [temp_bits], TCP_BIT_SENDALOT
++        jnz     tcp_output.again
++
+ ;--------------
+ ; unlock socket
+ 
+@@ -709,12 +716,6 @@ endl
+         call    mutex_unlock
+         pop     eax
+ 
+-;-----------------------------
+-; Check if we need more output
+-
+-        test    [temp_bits], TCP_BIT_SENDALOT
+-        jnz     tcp_output.again
+-
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "TCP_send: success!\n"
+ 
+         xor     eax, eax
+-- 
+2.53.0
+

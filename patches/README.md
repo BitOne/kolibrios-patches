@@ -7,7 +7,7 @@ message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` h
     cd kolibrios
     git am --keep-cr .../patches/tcp-retransmit.patch
 
-`patch -p1` works too. They do not depend on each other. The seven kernel patches can be applied together, in any order.
+`patch -p1` works too. They do not depend on each other. The nine kernel patches can be applied together, in any order.
 
 | Patch | Changes | Problem it fixes |
 |---|---|---|
@@ -15,6 +15,8 @@ message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` h
 | `tcp-retransmit.patch` | kernel, TCP | A lost packet can block a connection for ever |
 | `tcp-reassembly.patch` | kernel, TCP | Downloads are slow when packets get lost |
 | `tcp-queue.patch` | kernel, TCP | The kernel drops packets that come fast |
+| `tcp-output-lock.patch` | kernel, TCP | Uploads stop for about a second, again and again |
+| `tcp-segment-size.patch` | kernel, TCP | Each full packet is 20 bytes too short |
 | `arp-wait.patch` | kernel, ARP | The desktop freezes for ever when the router does not answer at the wrong moment |
 | `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
 | `ide-lba28-dma.patch` | kernel, IDE | Small disks are about ten times too slow |
@@ -61,6 +63,23 @@ Another computer may send about 90 packets before it waits for an answer. The ke
 others. The patch makes room for 200.
 
 Test: a download in QEMU goes from 2.2 to 10.7 MB/s with `tcp-reassembly.patch`, and the kernel drops no packet.
+
+## tcp-output-lock.patch
+
+When a program gave the kernel more data than one packet can hold, the kernel unlocked the socket after the first
+packet and sent the others without the lock. An answer that came at that moment ran the same code, and both
+changed the position in the data. The connection then waited for the retransmission timer. The patch keeps the lock
+until the last packet.
+
+Test: on a real Eee PC 701, sending with writes of 8 KB went between 600 and 1700 KB/s, now it stays at about
+2000 KB/s. The longest wait goes from 1.2 seconds to 0.02 second.
+
+## tcp-segment-size.patch
+
+The kernel counted the TCP header in the maximum size of the data, so each full packet was 20 bytes too short. The
+patch leaves the header out. The kernel still limits the data to 1420 bytes, which the patch does not change.
+
+Test: on a real Eee PC 701, full packets carry 1420 bytes of data instead of 1400.
 
 ## arp-wait.patch
 
