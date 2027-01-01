@@ -1,0 +1,105 @@
+From 3ca0116ede342ef4f41c4cb7dc498cda0c2ba64d Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:58:15 +0100
+Subject: [PATCH] kernel: use DMA on IDE disks without 48-bit LBA
+
+DMA was used only when the disk supports 48-bit addresses. Smaller disks,
+such as the 4 GB SSD of the Eee PC 701, were always read and written with
+PIO, even when DMA was set up for their channel. Reading a file there gave
+1.7 MB/s.
+
+Use READ DMA (C8h) and WRITE DMA (CAh) for these disks when DMA is enabled.
+Disks with 48-bit addresses and channels without DMA work as before.
+
+Assisted-by: Claude
+---
+ kernel/trunk/blkdev/hd_drv.inc | 27 +++++++++++++++++++++------
+ 1 file changed, 21 insertions(+), 6 deletions(-)
+
+diff --git a/kernel/trunk/blkdev/hd_drv.inc b/kernel/trunk/blkdev/hd_drv.inc
+index d84fe5d2b..05bc65ba5 100644
+--- a/kernel/trunk/blkdev/hd_drv.inc
++++ b/kernel/trunk/blkdev/hd_drv.inc
+@@ -113,10 +113,9 @@ endl
+         mov     [hdid], eax
+         mov     eax, dword [startsector]
+         mov     [sector], eax
+-        cmp     [ecx+HD_DATA.hd48], 0
+-        jz      .LBA28
+         mov     ax, word [startsector+4]
+         mov     [sector+4], ax
++        push    [ecx+HD_DATA.hd48]
+         movzx   ecx, [ecx+HD_DATA.hdpos]
+         mov     [hdpos], ecx
+         dec     ecx
+@@ -129,6 +128,9 @@ endl
+         and     eax, 11b
+         shr     eax, 1
+         add     eax, ecx
++        pop     cx
++        test    cx, cx
++        jz      .LBA28
+         cmp     [eax+IDE_DATA.dma_hdd_channel_1], 1
+         jz      .next
+         dec     ebx     ; READ/WRITE SECTOR(S) EXT
+@@ -154,10 +156,17 @@ endl
+         jmp     .next
+ 
+ .LBA28:
+-        add     eax, [sectors_todo]
+-        add     eax, 0xF0000000
++        mov     ecx, [sector]
++        add     ecx, [sectors_todo]
++        add     ecx, 0xF0000000
+         jc      .out
+         sub     bl, 5   ; READ/WRITE SECTOR(S)
++        cmp     [eax+IDE_DATA.dma_hdd_channel_1], 1
++        jnz     .next28
++        cmp     bl, 20h
++        mov     bl, 0C8h        ; READ DMA
++        jz      .next28
++        mov     bl, 0CAh        ; WRITE DMA
+ ; LBA28 supports max 256 sectors per time
+ ; loop until all sectors will be processed
+ .next28:
+@@ -255,7 +264,7 @@ IDE_transfer:
+         out     dx, al
+         test    bl, 1
+         jz      .PIO
+-; DMA
++.DMA:
+         mov     dword [esp], 0x1000
+         call    kernel_alloc
+         mov     edi, eax
+@@ -352,7 +361,9 @@ IDE_transfer:
+ 
+         sub     edx, 4      ; Bus Master IDE Command register
+         mov     al, 1       ; set direction
+-        cmp     bl, 35h     ; write
++        cmp     bl, 35h     ; WRITE DMA EXT
++        jz      @f
++        cmp     bl, 0CAh    ; WRITE DMA
+         jz      @f
+         add     al, 8       ; read
+ @@:
+@@ -424,6 +435,8 @@ IDE_transfer:
+         add     al, byte [hdid]
+         add     al, 224
+         out     dx, al  ; LBA (27:24)
++        test    bl, 80h
++        jnz     .DMA
+ .PIO:
+         inc     edx     ; ATACommand
+         mov     al, bl
+@@ -468,6 +481,8 @@ IDE_transfer:
+ .pio_error:
+         dbgstr 'IDE PIO transfer error'
+ .hd_error:
++        cmp     bl, 0C8h
++        jz      hd_read_error
+         cmp     bl, 30h
+         jnc     hd_write_error
+ ;-----------------------------------------------------------------
+-- 
+2.53.0
+

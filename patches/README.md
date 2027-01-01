@@ -7,7 +7,7 @@ message, ready for a pull request (`arp-wait.patch` holds two commits):
     cd kolibrios
     git am --keep-cr .../patches/tcp-retransmit.patch
 
-`patch -p1` works too. They do not depend on each other. The four kernel patches can be applied together, in any order.
+`patch -p1` works too. They do not depend on each other. The five kernel patches can be applied together, in any order.
 
 | Patch | Changes | Problem it fixes |
 |---|---|---|
@@ -15,8 +15,11 @@ message, ready for a pull request (`arp-wait.patch` holds two commits):
 | `tcp-retransmit.patch` | kernel, TCP | A lost packet can block a connection for ever |
 | `arp-wait.patch` | kernel, ARP | The desktop freezes for ever when the router does not answer at the wrong moment |
 | `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
+| `ide-lba28-dma.patch` | kernel, IDE | Small disks are about ten times too slow |
 | `dhcp-resend.patch` | `@ZEROCONF` | No network address if the first requests get no answer |
 | `vidintel-panel.patch` | `VIDINTEL.SYS` | Wrong screen size on Intel 915GM and 945GM laptops |
+| `synaptics-touchpad.patch` | `PS2MOUSE.SYS` | No scrolling on Synaptics touchpads |
+| `taskbar-layout-label.patch` | `@TASKBAR` | The taskbar shows the wrong keyboard layout after the start |
 
 ## refused-connection.patch
 
@@ -65,6 +68,15 @@ Other machines restart as before.
 
 Test: on a real Eee PC 701, and in QEMU ([`tests/reboot.py`](https://github.com/BitOne/kolibrios-eeepc701/blob/main/tests/reboot.py) in kolibrios-eeepc701).
 
+## ide-lba28-dma.patch
+
+The kernel used DMA only for disks with 48-bit addresses. Smaller and older disks, such as the 4 GB SSD of the Eee PC
+701, have 28-bit addresses. The processor then copied all their data itself, two bytes at a time. The patch uses the DMA
+commands for 28-bit addresses when DMA is enabled for the disk.
+
+Test: on a real Eee PC 701, reading a file goes from 1.7 to 17.6 MB/s. In QEMU, reads and writes of many sizes give the
+right data, with 48-bit addresses, with 28-bit addresses and without DMA.
+
 ## dhcp-resend.patch
 
 `@ZEROCONF` computes the time since the last request with the wrong sign. It often stops asking after the
@@ -79,6 +91,27 @@ and 945GM the patch reads the size from the timing that the BIOS has set. It als
 plane the BIOS uses. If the state is unknown, or the pixel size is not the one the kernel draws, it changes nothing.
 
 Test: on a real Eee PC 701, which now runs at 800x480, and with a model of the chip in QEMU (`tests/panel.py`).
+
+## synaptics-touchpad.patch
+
+`PS2MOUSE.SYS` uses a Synaptics touchpad as a mouse without a wheel. If the touchpad can count fingers, the patch
+reads the place of the finger instead and makes the mouse events from it:
+
+- One finger moves the pointer.
+- A tap is a click. A tap followed by a move is a drag.
+- Two fingers scroll, up and down or sideways.
+
+Other mice and touchpads work as before.
+
+Test: `tests/touchpad.py` runs the code of the driver on Linux with made-up packets.
+On a real Eee PC 701, scrolling with two fingers works.
+
+## taskbar-layout-label.patch
+
+The taskbar drew the button of the keyboard layout before it loaded the layout set in `lang.ini`. With a start layout
+that is not English, the button showed `En` until something else drew it again.
+
+Test: start with `startlng = 5` (French). The button shows `Fr`.
 
 ## Known, not fixed
 

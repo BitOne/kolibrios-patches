@@ -21,10 +21,12 @@ cp "$work/driver/ATH5K.SYS" "$work/app/WIFI" "$out/"
 for file in ATH5K.SYS WIFI; do "$KPACK" "$out/$file" > /dev/null; done
 
 "$root/tools/build_kernel.sh" "$src" "$out/KERNEL.MNT" \
-	"$root"/patches/{refused-connection,tcp-retransmit,hardware-reset,arp-wait}.patch
+	"$root"/patches/{refused-connection,tcp-retransmit,hardware-reset,arp-wait,ide-lba28-dma}.patch
 "$root/tools/build_zeroconf.sh" "$src" "$out/@ZEROCONF" "$root/patches/dhcp-resend.patch"
 "$root/tools/build_vidintel.sh" "$src" "$out/VIDINTEL.SYS" "$root/patches/vidintel-panel.patch"
 "$root/tools/build_netcfg.sh" "$src" "$out/NETCFG"
+"$root/tools/build_patched.sh" "$src" drivers/mouse/ps2mouse4d/ps2mouse.asm "$out/PS2MOUSE.SYS" "$root/patches/synaptics-touchpad.patch"
+"$root/tools/build_patched.sh" "$src" programs/system/taskbar/TASKBAR.ASM "$out/@TASKBAR" "$root/patches/taskbar-layout-label.patch"
 
-KERNEL=$out/KERNEL.MNT ZEROCONF=$out/@ZEROCONF VIDINTEL=$out/VIDINTEL.SYS \
-	"$root/tools/make_image.sh" "$official" "$out/kolibri.img" "$out/ATH5K.SYS" "$out/NETCFG" "$out/WIFI"
+KERNEL=$out/KERNEL.MNT ZEROCONF=$out/@ZEROCONF VIDINTEL=$out/VIDINTEL.SYS TASKBAR=$out/@TASKBAR \
+	"$root/tools/make_image.sh" "$official" "$out/kolibri.img" "$out/ATH5K.SYS $out/PS2MOUSE.SYS" "$out/NETCFG" "$out/WIFI"

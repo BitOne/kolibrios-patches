@@ -2,7 +2,7 @@
 # usage: make_image.sh kolibri.img out.img "DRIVER.SYS..." NETCFG [WIFI] [wifi.ini]
 # Adds wifi drivers and the wifi window to a KolibriOS image, and a patched kernel and
 # address program if KERNEL and ZEROCONF are set, and a patched Intel screen
-# driver if VIDINTEL is set. CARDS is the list of known cards.
+# driver if VIDINTEL is set, and a patched taskbar if TASKBAR is set. CARDS is the list of known cards.
 set -e
 here=$(cd "$(dirname "$0")/.." && pwd)
 src=$1; out=$2; drv=$3; netcfg=$4; app=$5; ini=$6
@@ -10,6 +10,7 @@ cp "$src" "$out"; chmod u+w "$out"
 [ -z "$KERNEL" ] || mcopy -o -i "$out" "$KERNEL" ::/KERNEL.MNT
 [ -z "$ZEROCONF" ] || mcopy -o -i "$out" "$ZEROCONF" ::/NETWORK/@ZEROCONF
 [ -z "$VIDINTEL" ] || mcopy -o -i "$out" "$VIDINTEL" ::/DRIVERS/VIDINTEL.SYS
+[ -z "$TASKBAR" ] || mcopy -o -i "$out" "$TASKBAR" ::/@TASKBAR
 for d in $drv; do
 	mcopy -o -i "$out" "$d" "::/DRIVERS/$(basename "$d")"
 done

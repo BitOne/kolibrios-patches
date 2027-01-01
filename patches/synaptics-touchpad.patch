@@ -1,0 +1,440 @@
+From e7f709b44114490dc54544b8c2dfb785d2d5e946 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 10:24:14 +0100
+Subject: [PATCH] drivers/ps2mouse: scroll with two fingers on Synaptics
+ touchpads
+
+Synaptics touchpads act as a mouse without a wheel until the driver asks for
+more, so laptops had no way to scroll.
+
+If the touchpad can count fingers, use its absolute mode. The driver then
+makes the mouse events itself: one finger moves the pointer, a tap is a
+click, a tap followed by a move is a drag, and two fingers scroll in both
+directions. Other mice and touchpads work as before.
+
+Assisted-by: Claude
+---
+ drivers/mouse/ps2mouse4d/ps2m_irqh.inc      |   5 +
+ drivers/mouse/ps2mouse4d/ps2m_synaptics.inc | 361 ++++++++++++++++++++
+ drivers/mouse/ps2mouse4d/ps2mouse.asm       |   7 +
+ 3 files changed, 373 insertions(+)
+ create mode 100644 drivers/mouse/ps2mouse4d/ps2m_synaptics.inc
+
+diff --git a/drivers/mouse/ps2mouse4d/ps2m_irqh.inc b/drivers/mouse/ps2mouse4d/ps2m_irqh.inc
+index f6977604e..db23e88d2 100644
+--- a/drivers/mouse/ps2mouse4d/ps2m_irqh.inc
++++ b/drivers/mouse/ps2mouse4d/ps2m_irqh.inc
+@@ -7,6 +7,11 @@ proc irq_handler
+ ;        call    Wait8042BufferEmpty  ;clear buffer
+         in      al,0x60              ;get scan-code
+ 
++        cmp     [MouseType],MT_SYNAPTICS
++        jne     @f
++        call    synaptics_byte
++        jmp     .exit
++    @@:
+         cmp     [mouse_byte],0
+         je      .byte1
+         cmp     [mouse_byte],1
+diff --git a/drivers/mouse/ps2mouse4d/ps2m_synaptics.inc b/drivers/mouse/ps2mouse4d/ps2m_synaptics.inc
+new file mode 100644
+index 000000000..896d73aad
+--- /dev/null
++++ b/drivers/mouse/ps2mouse4d/ps2m_synaptics.inc
+@@ -0,0 +1,361 @@
++;**************************************
++;* SYNAPTICS TOUCHPADS                *
++;**************************************
++; The touchpad is used in its absolute mode with W values: it sends the place
++; of the finger, the pressure and the number of fingers, 80 times per second,
++; and goes on for one second after the finger is lifted.
++; One finger moves the pointer, a tap is a click of the left button, a tap
++; followed by a move is a drag, and two fingers scroll.
++
++SYN_MODE        equ 0xC1        ; absolute, 80 packets per second, W values
++SYN_TOUCH       equ 30          ; pressure when a finger touches
++SYN_RELEASE     equ 25          ; pressure when the finger is lifted
++SYN_JUMP        equ 600         ; longer moves in one packet are errors
++SYN_START       equ 40          ; the pointer does not move before this distance
++SYN_TAP_MOVE    equ 200         ; longest move of a tap
++SYN_TAP_TIME    equ 18          ; longest time of a tap, in 1/100 s
++SYN_CLICK_TIME  equ 8           ; how long the button is down after a tap
++SYN_DRAG_TIME   equ 25          ; longest time between a tap and a drag
++SYN_SPEED       equ 9           ; units for one step of the pointer
++SYN_LINE        equ 200         ; units for one line of scrolling
++
++; send the byte al as four arguments of the command "set resolution"
++synaptics_send:
++    mov  [syn_arg], al
++    mov  al, 0xE6
++    call mouse_cmd
++    jc   .fail
++    mov  [syn_shift], 6
++  .next:
++    mov  al, 0xE8
++    call mouse_cmd
++    jc   .fail
++    mov  cl, [syn_shift]
++    mov  al, [syn_arg]
++    shr  al, cl
++    and  al, 3
++    call mouse_cmd
++    jc   .fail
++    sub  [syn_shift], 2
++    jns  .next
++    clc
++  .fail:
++    ret
++
++; al = number of the query, answer in syn_answer
++synaptics_query:
++    call synaptics_send
++    jc   .fail
++    mov  al, 0xE9
++    call mouse_cmd
++    jc   .fail
++    call mouse_read
++    jc   .fail
++    mov  [syn_answer], al
++    call mouse_read
++    jc   .fail
++    mov  [syn_answer+1], al
++    call mouse_read
++    jc   .fail
++    mov  [syn_answer+2], al
++  .fail:
++    ret
++
++; returns eax = 0 when the touchpad is one that knows the number of fingers,
++; it is then in absolute mode
++try_synaptics:
++    mov  al, 0           ; identify
++    call synaptics_query
++    jc   .fail
++    cmp  [syn_answer+1], 0x47
++    jne  .fail
++    mov  al, [syn_answer+2]
++    and  al, 0x0F
++    cmp  al, 4           ; major version
++    jb   .fail
++    mov  al, 2           ; capabilities
++    call synaptics_query
++    jc   .fail
++    test [syn_answer], 0x80
++    jz   .fail
++    test [syn_answer+2], 2
++    jz   .fail
++    mov  al, SYN_MODE
++    call synaptics_send
++    jc   .fail
++    mov  al, 0xF3
++    call mouse_cmd
++    jc   .fail
++    mov  al, 0x14
++    call mouse_cmd
++    jc   .fail
++    xor  eax, eax
++    ret
++  .fail:
++    mov  al, 0xF6        ; the queries changed the settings
++    call mouse_cmd
++    or   eax, -1
++    ret
++
++; al = next byte from the touchpad
++synaptics_byte:
++    mov  ecx, [mouse_byte]
++    test ecx, ecx
++    jz   .first
++    cmp  ecx, 3
++    jne  .store
++    mov  ah, al
++    and  ah, 0xC8
++    cmp  ah, 0xC0
++    jne  .error
++    jmp  .store
++  .first:
++    mov  ah, al
++    and  ah, 0xC8
++    cmp  ah, 0x80
++    jne  .error
++  .store:
++    mov  [syn_packet+ecx], al
++    inc  ecx
++    mov  [mouse_byte], ecx
++    cmp  ecx, 6
++    je   synaptics_packet
++    ret
++  .error:
++    mov  [mouse_byte], 0
++    ret
++
++proc synaptics_packet uses ebx esi edi
++    mov  [mouse_byte], 0
++    mov  [XMoving], 0
++    mov  [YMoving], 0
++    mov  [syn_vert], 0
++    mov  [syn_hor], 0
++    invoke GetTimerTicks
++    mov  [syn_now], eax
++
++; place of the finger: esi = x, edi = y
++    movzx esi, [syn_packet+1]
++    mov  edi, esi
++    and  esi, 0x0F
++    shl  esi, 8
++    and  edi, 0xF0
++    shl  edi, 4
++    movzx eax, [syn_packet+4]
++    or   esi, eax
++    movzx eax, [syn_packet+5]
++    or   edi, eax
++    movzx eax, [syn_packet+3]
++    mov  edx, eax
++    and  eax, 0x10
++    shl  eax, 8
++    or   esi, eax
++    and  edx, 0x20
++    shl  edx, 7
++    or   edi, edx
++
++    movzx eax, [syn_packet+2]
++    mov  ecx, SYN_TOUCH
++    cmp  [syn_touching], 0
++    je   @f
++    mov  ecx, SYN_RELEASE
++@@:
++    cmp  eax, ecx
++    jae  .touch
++
++; no finger
++    cmp  [syn_touching], 0
++    je   .buttons
++    mov  [syn_touching], 0
++    mov  [syn_drag], 0
++    cmp  [syn_scroll], 0
++    jne  .buttons
++    cmp  [syn_far], SYN_TAP_MOVE
++    ja   .buttons
++    mov  eax, [syn_now]
++    sub  eax, [syn_since]
++    cmp  eax, SYN_TAP_TIME
++    ja   .buttons
++    mov  eax, [syn_now]
++    mov  [syn_tap_time], eax
++    mov  [syn_tap], 1
++    mov  [syn_click], 1
++    jmp  .buttons
++
++; W is 0 for two fingers and 1 for three or more
++  .touch:
++    xor  ebx, ebx
++    test [syn_packet], 0x30
++    jnz  @f
++    test [syn_packet], 4
++    jnz  @f
++    inc  ebx
++@@:
++    cmp  [syn_touching], 0
++    jne  .goes_on
++    mov  [syn_touching], 1
++    mov  [syn_scroll], ebx
++    mov  [syn_far], 0
++    mov  [syn_start_x], esi
++    mov  [syn_start_y], edi
++    mov  eax, [syn_now]
++    mov  [syn_since], eax
++    sub  eax, [syn_tap_time]
++    xor  ecx, ecx
++    cmp  eax, SYN_DRAG_TIME
++    ja   @f
++    mov  ecx, [syn_tap]
++@@:
++    mov  [syn_may_drag], ecx
++    mov  [syn_tap], 0
++    jmp  .new_place
++
++  .goes_on:
++    test ebx, ebx
++    jz   @f
++    cmp  [syn_scroll], 0
++    jne  @f
++    mov  [syn_scroll], 1
++    jmp  .new_place
++@@:
++    mov  eax, esi
++    sub  eax, [syn_start_x]
++    call .abs
++    mov  ecx, eax
++    mov  eax, edi
++    sub  eax, [syn_start_y]
++    call .abs
++    add  eax, ecx
++    cmp  eax, [syn_far]
++    jbe  @f
++    mov  [syn_far], eax
++@@:
++    mov  ebx, esi
++    sub  ebx, [syn_x]    ; ebx = move to the right
++    mov  edx, edi
++    sub  edx, [syn_y]    ; edx = move up
++    mov  eax, ebx
++    call .abs
++    cmp  eax, SYN_JUMP
++    ja   .new_place
++    mov  ecx, eax
++    mov  eax, edx
++    call .abs
++    cmp  eax, SYN_JUMP
++    ja   .new_place
++    mov  [syn_x], esi
++    mov  [syn_y], edi
++    cmp  [syn_scroll], 0
++    jne  .scroll
++
++    cmp  [syn_far], SYN_START
++    jbe  .still
++    mov  esi, SYN_SPEED
++    mov  eax, edx
++    add  eax, [syn_rest_y]
++    cdq
++    idiv esi
++    mov  [YMoving], eax
++    mov  [syn_rest_y], edx
++    mov  eax, ebx
++    add  eax, [syn_rest_x]
++    cdq
++    idiv esi
++    mov  [XMoving], eax
++    mov  [syn_rest_x], edx
++  .still:
++    cmp  [syn_may_drag], 0
++    je   .buttons
++    cmp  [syn_far], SYN_TAP_MOVE
++    ja   .drag
++    mov  eax, [syn_now]
++    sub  eax, [syn_since]
++    cmp  eax, SYN_TAP_TIME
++    jbe  .buttons
++  .drag:
++    mov  [syn_drag], 1
++    jmp  .buttons
++
++; only the main direction counts, eax = size of the vertical move
++  .scroll:
++    mov  esi, SYN_LINE
++    cmp  ecx, eax
++    ja   .sideways
++    mov  eax, [syn_rest_y]
++    sub  eax, edx
++    cdq
++    idiv esi
++    mov  [syn_vert], eax
++    mov  [syn_rest_y], edx
++    jmp  .buttons
++  .sideways:
++    mov  eax, [syn_rest_x]
++    add  eax, ebx
++    cdq
++    idiv esi
++    mov  [syn_hor], eax
++    mov  [syn_rest_x], edx
++    jmp  .buttons
++
++  .new_place:
++    mov  [syn_x], esi
++    mov  [syn_y], edi
++    mov  [syn_rest_x], 0
++    mov  [syn_rest_y], 0
++
++  .buttons:
++    cmp  [syn_click], 0
++    je   @f
++    mov  eax, [syn_now]
++    sub  eax, [syn_tap_time]
++    cmp  eax, SYN_CLICK_TIME
++    jb   @f
++    mov  [syn_click], 0
++@@:
++    movzx eax, [syn_packet]
++    and  eax, 3
++    or   eax, [syn_click]
++    or   eax, [syn_drag]
++    mov  ecx, eax
++    xor  ecx, [ButtonState]
++    or   ecx, [XMoving]
++    or   ecx, [YMoving]
++    or   ecx, [syn_vert]
++    or   ecx, [syn_hor]
++    jz   .nothing
++    mov  [ButtonState], eax
++    invoke SetMouseData, eax, [XMoving], [YMoving], [syn_vert], [syn_hor]
++  .nothing:
++    ret
++
++  .abs:
++    test eax, eax
++    jns  @f
++    neg  eax
++@@:
++    retn
++endp
++
++align 4
++syn_now       dd 0
++syn_x         dd 0     ; last place of the finger
++syn_y         dd 0
++syn_rest_x    dd 0     ; moves that were too small to be sent
++syn_rest_y    dd 0
++syn_start_x   dd 0     ; where and when the finger touched
++syn_start_y   dd 0
++syn_since     dd 0
++syn_far       dd 0     ; longest distance from there
++syn_touching  dd 0
++syn_scroll    dd 0     ; two fingers touched, until all are lifted
++syn_tap       dd 0     ; the last touch was a tap
++syn_tap_time  dd 0
++syn_click     dd 0     ; the button is down for a tap
++syn_may_drag  dd 0
++syn_drag      dd 0
++syn_vert      dd 0
++syn_hor       dd 0
++syn_packet    db 6 dup 0
++syn_answer    db 3 dup 0
++syn_arg       db 0
++syn_shift     db 0
+diff --git a/drivers/mouse/ps2mouse4d/ps2mouse.asm b/drivers/mouse/ps2mouse4d/ps2mouse.asm
+index 993517320..c6f3fc696 100644
+--- a/drivers/mouse/ps2mouse4d/ps2mouse.asm
++++ b/drivers/mouse/ps2mouse4d/ps2mouse.asm
+@@ -9,6 +9,7 @@ DEBUG   equ 1
+ MT_3B       equ 0
+ MT_3BScroll equ 3
+ MT_5BScroll equ 4
++MT_SYNAPTICS equ 5
+ 
+ PS2_DRV_VER equ 1
+ 
+@@ -54,6 +55,11 @@ proc START c, state:dword, cmdline:dword
+           test eax,eax
+           jnz  .exit
+ 
++          call try_synaptics
++          mov  [MouseType],MT_SYNAPTICS
++          test eax,eax
++          jz   .stop_try
++
+           mov  [MouseType],MT_3B
+ 
+           call try_mode_ID3
+@@ -253,6 +259,7 @@ try_mode_ID4:
+ 
+ include 'ps2m_iofuncs.inc'
+ include 'ps2m_irqh.inc'
++include 'ps2m_synaptics.inc'
+ 
+ my_service      db  'ps2mouse',0
+ 
+-- 
+2.53.0
+

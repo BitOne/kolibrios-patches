@@ -9,7 +9,7 @@ That repository also has a probe, to control KolibriOS from another computer.
 
 | Folder | What it holds |
 |---|---|
-| [`patches`](patches/README.md) | Fixes for TCP, restart, address requests and the Intel screen driver |
+| [`patches`](patches/README.md) | Fixes for TCP, restart, slow disks, address requests, touchpads, the taskbar and the Intel screen driver |
 | [`driver`](driver/README.md) | Wifi driver core, which works for any card, and the driver for Atheros AR5007EG |
 | `app` | The Wifi window, and test programs |
 | `assets` | The wifi icon |
@@ -86,7 +86,7 @@ ends in `-w` when the patched kernel runs.
 - Added: a Wifi entry in the System panel and in the Network menu, with a new icon in `ICONS32.PNG` and `ICONS18.PNG`.
 - Added: a line in `AUTORUN.DAT` that starts `WIFI` with `auto`, to join the saved network.
 - `/NETWORK/NETCFG`: knows the cards of `driver/cards.ini`.
-- `/KERNEL.MNT`, `/DRIVERS/VIDINTEL.SYS`, `/NETWORK/@ZEROCONF`: the fixes of [`patches`](patches/README.md).
+- `/KERNEL.MNT`, `/@TASKBAR`, `/DRIVERS/VIDINTEL.SYS`, `/DRIVERS/PS2MOUSE.SYS`, `/NETWORK/@ZEROCONF`: the fixes of [`patches`](patches/README.md).
 
 ## Tests
 

@@ -1,0 +1,30 @@
+From 570318c84af163651209246a5215f3e8f89d55c8 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 10:27:03 +0100
+Subject: [PATCH] @taskbar: show the right keyboard layout after the start
+
+The taskbar draws the button of the keyboard layout, then loads the layout
+set as "startlng" in lang.ini. The button was not drawn again, so it could
+show "En" while another layout was in use.
+
+Assisted-by: Claude
+---
+ programs/system/taskbar/TASKBAR.ASM | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/programs/system/taskbar/TASKBAR.ASM b/programs/system/taskbar/TASKBAR.ASM
+index c878cc2fe..e67f2c084 100644
+--- a/programs/system/taskbar/TASKBAR.ASM
++++ b/programs/system/taskbar/TASKBAR.ASM
+@@ -644,6 +644,8 @@ start_after_minimize:
+ 
+         mcall   23,30
+         call    load_ini
++        mov     [draw_flag_certainly],1
++        call    draw_flag       ; language
+ ;------------------------------------------------------------------------------
+ align 4
+ still:
+-- 
+2.53.0
+
