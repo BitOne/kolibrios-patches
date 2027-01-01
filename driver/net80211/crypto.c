@@ -7,6 +7,7 @@ size_t strlen(const char *s);
 struct sha1 { uint32_t h[5]; uint32_t len; uint8_t buf[64]; };
 
 static uint32_t rol(uint32_t v, int n) { return v << n | v >> (32 - n); }
+static uint32_t ror(uint32_t v, int n) { return v >> n | v << (32 - n); }
 static uint16_t ror16(uint16_t v, int n) { return (uint16_t)(v >> n | v << (16 - n)); }
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[3] << 24 | p[2] << 16 | p[1] << 8 | p[0]; }
@@ -165,7 +166,7 @@ void prf_sha1(const uint8_t *key, size_t klen, const char *label,
 }
 
 static uint8_t sbox[256], inv_sbox[256];
-static uint32_t te0[256];
+static uint32_t te0[256], te1[256], te2[256], te3[256];
 static int tables_ready;
 
 static uint8_t xtime(uint8_t v) { return (uint8_t)(v << 1 ^ (v >> 7) * 0x1b); }
@@ -198,6 +199,9 @@ static void build_tables(void)
 		x = sbox[i];
 		inv_sbox[x] = i;
 		te0[i] = (uint32_t)xtime(x) << 24 | x << 16 | x << 8 | (uint8_t)(xtime(x) ^ x);
+		te1[i] = ror(te0[i], 8);
+		te2[i] = ror(te0[i], 16);
+		te3[i] = ror(te0[i], 24);
 	}
 	tables_ready = 1;
 }
@@ -228,30 +232,44 @@ void aes_setkey(struct aes_key *k, const uint8_t key[16])
 	}
 }
 
-static uint32_t ror(uint32_t v, int n) { return v >> n | v << (32 - n); }
+#define MIX(a, b, c, d, k) (te0[(a) >> 24] ^ te1[(b) >> 16 & 255] ^ te2[(c) >> 8 & 255] ^ te3[(d) & 255] ^ (k))
+#define LAST(a, b, c, d, k) (((uint32_t)sbox[(a) >> 24] << 24 | sbox[(b) >> 16 & 255] << 16 | \
+			      sbox[(c) >> 8 & 255] << 8 | sbox[(d) & 255]) ^ (k))
+
+/** Encrypt one block held as four big endian words. */
+static void aes_words(const struct aes_key *key, uint32_t v[4])
+{
+	const uint32_t *k = key->rk, *end = k + 40;
+	uint32_t a = v[0] ^ k[0], b = v[1] ^ k[1], c = v[2] ^ k[2], d = v[3] ^ k[3], e, f, g, h;
+
+	for (k += 4;; k += 8) {
+		e = MIX(a, b, c, d, k[0]);
+		f = MIX(b, c, d, a, k[1]);
+		g = MIX(c, d, a, b, k[2]);
+		h = MIX(d, a, b, c, k[3]);
+		if (k + 4 == end)
+			break;
+		a = MIX(e, f, g, h, k[4]);
+		b = MIX(f, g, h, e, k[5]);
+		c = MIX(g, h, e, f, k[6]);
+		d = MIX(h, e, f, g, k[7]);
+	}
+	v[0] = LAST(e, f, g, h, end[0]);
+	v[1] = LAST(f, g, h, e, end[1]);
+	v[2] = LAST(g, h, e, f, end[2]);
+	v[3] = LAST(h, e, f, g, end[3]);
+}
 
 void aes_encrypt(const struct aes_key *k, const uint8_t in[16], uint8_t out[16])
 {
-	const uint32_t *rk = k->rk;
-	uint32_t s[4], t[4];
-	int i, r;
+	uint32_t v[4];
+	int i;
 
 	for (i = 0; i < 4; i++)
-		s[i] = be32(in + 4 * i) ^ rk[i];
-	for (r = 1; r < 10; r++) {
-		rk += 4;
-		for (i = 0; i < 4; i++)
-			t[i] = te0[s[i] >> 24] ^ ror(te0[s[(i + 1) & 3] >> 16 & 255], 8) ^
-			       ror(te0[s[(i + 2) & 3] >> 8 & 255], 16) ^
-			       ror(te0[s[(i + 3) & 3] & 255], 24) ^ rk[i];
-		memcpy(s, t, 16);
-	}
-	rk += 4;
+		v[i] = be32(in + 4 * i);
+	aes_words(k, v);
 	for (i = 0; i < 4; i++)
-		put_be32(out + 4 * i, ((uint32_t)sbox[s[i] >> 24] << 24 |
-			 sbox[s[(i + 1) & 3] >> 16 & 255] << 16 |
-			 sbox[s[(i + 2) & 3] >> 8 & 255] << 8 |
-			 sbox[s[(i + 3) & 3] & 255]) ^ rk[i]);
+		put_be32(out + 4 * i, v[i]);
 }
 
 void aes_decrypt(const struct aes_key *k, const uint8_t in[16], uint8_t out[16])
@@ -350,29 +368,44 @@ static void ccmp_mac_start(const struct aes_key *k, const uint8_t *hdr, int hdrl
 static void ccmp_crypt(const struct aes_key *k, uint8_t mac[16], uint8_t ctr[16],
 		       uint8_t *data, int len, int enc, uint8_t mic[8])
 {
-	uint8_t s0[16], s[16];
-	int i, n, c = 0;
+	uint32_t m[4], c[4], s[4], s0[4], v;
+	uint8_t last[16];
+	int i;
 
-	aes_encrypt(k, ctr, s0);
-	while (len > 0) {
-		n = len < 16 ? len : 16;
-		c++;
-		ctr[14] = c >> 8;
-		ctr[15] = c;
-		aes_encrypt(k, ctr, s);
-		for (i = 0; i < n; i++) {
-			if (enc)
-				mac[i] ^= data[i];
-			data[i] ^= s[i];
-			if (!enc)
-				mac[i] ^= data[i];
-		}
-		aes_encrypt(k, mac, mac);
-		data += n;
-		len -= n;
+	for (i = 0; i < 4; i++) {
+		m[i] = be32(mac + 4 * i);
+		c[i] = s0[i] = be32(ctr + 4 * i);
 	}
-	for (i = 0; i < 8; i++)
-		mic[i] = mac[i] ^ s0[i];
+	aes_words(k, s0);
+	for (; len >= 16; len -= 16, data += 16) {
+		c[3]++;
+		s[0] = c[0]; s[1] = c[1]; s[2] = c[2]; s[3] = c[3];
+		aes_words(k, s);
+		for (i = 0; i < 4; i++) {
+			v = be32(data + 4 * i);
+			s[i] ^= v;
+			put_be32(data + 4 * i, s[i]);
+			m[i] ^= enc ? v : s[i];
+		}
+		aes_words(k, m);
+	}
+	if (len > 0) {
+		c[3]++;
+		aes_words(k, c);
+		for (i = 0; i < 4; i++)
+			put_be32(last + 4 * i, c[i]);
+		for (i = 0; i < 16; i++) {
+			v = i < len ? data[i] : 0;
+			if (i < len)
+				data[i] ^= last[i];
+			last[i] = enc || i >= len ? v : data[i];
+		}
+		for (i = 0; i < 4; i++)
+			m[i] ^= be32(last + 4 * i);
+		aes_words(k, m);
+	}
+	put_be32(mic, m[0] ^ s0[0]);
+	put_be32(mic + 4, m[1] ^ s0[1]);
 }
 
 int ccmp_encrypt(const struct aes_key *k, const uint8_t *hdr, int hdrlen,

@@ -54,6 +54,10 @@ static int line_len;
 void *memcpy(void *d, const void *s, size_t n)
 {
 	void *r = d;
+	size_t words = n >> 2;
+
+	n &= 3;
+	__asm__ __volatile__("rep movsl" : "+D"(d), "+S"(s), "+c"(words) : : "memory");
 	__asm__ __volatile__("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
 	return r;
 }

@@ -38,3 +38,4 @@ clean:
 .PHONY: all clean
 .DELETE_ON_ERROR:
 $(B)/core.o: DATASEC =
+$(B)/net80211/crypto.o: CFLAGS += -O2 -fomit-frame-pointer
