@@ -198,15 +198,45 @@ static void rate_setup(struct sta *s)
 	for (i = 0; i < s->nladder; i++)
 		if (sta_rate_500k[s->ladder[i]] <= 48)
 			s->rate_pos = i;
-	s->rate_n = s->rate_bad = s->rate_good = s->rate_probe = 0;
-	s->rate_need = 2;
+	for (i = 0; i < s->nladder; i++) {
+		s->rate_pass[i] = i > s->rate_pos ? 0 : 1000;
+		s->rate_tries[i] = s->rate_good[i] = 0;
+	}
+	s->rate_n = s->rate_turn = s->rate_next = 0;
 	s->t_rate = s->now;
 }
 
-/** Fill in the speeds and retry counts of the next frame. */
-static void rate_pick(const struct sta *s, struct sta_txinfo *ti, int data)
+/**
+ * Time to deliver a full frame at a speed when `pass` tries out of 1000 succeed, in microseconds.
+ * A lost try costs about 600 us more than its own length: the sender waits for the answer, then for its turn.
+ */
+static uint32_t rate_cost(const struct sta *s, int pos, uint32_t pass)
 {
-	int p = data ? s->rate_pos : 0, i;
+	uint32_t speed = sta_rate_500k[s->ladder[pos]];
+	int slow = speed == 2 || speed == 4 || speed == 11 || speed == 22;
+	uint32_t air = 1536 * 16 / speed + (slow ? 600 : 75);
+
+	return pass < 50 ? ~0u : (air * 1000 + (1000 - pass) * 600) / pass;
+}
+
+/** Find a speed worth a try: one that would beat the current speed if nothing got lost. Returns -1 if there is none. */
+static int rate_sample(struct sta *s)
+{
+	uint32_t now = rate_cost(s, s->rate_pos, s->rate_pass[s->rate_pos]);
+	int i, pos;
+
+	for (i = 0; i < s->nladder; i++) {
+		pos = s->rate_next = (s->rate_next + 1) % s->nladder;
+		if (pos != s->rate_pos && rate_cost(s, pos, 1000) < now)
+			return pos;
+	}
+	return -1;
+}
+
+/** Fill in the speeds and retry counts of the next frame. One data frame out of 16 tries another speed first. */
+static void rate_pick(struct sta *s, struct sta_txinfo *ti, int data)
+{
+	int p = data ? s->rate_pos : 0, i, other = -1;
 	static const uint8_t back[4] = { 0, 1, 3, 255 }, tries[4] = { 3, 2, 2, 4 };
 
 	memset(ti, 0, sizeof(*ti));
@@ -215,59 +245,74 @@ static void rate_pick(const struct sta *s, struct sta_txinfo *ti, int data)
 		ti->rate[i] = s->ladder[p > back[i] ? p - back[i] : 0];
 		ti->tries[i] = tries[i];
 	}
+	if (data && !(++s->rate_turn & 15))
+		other = rate_sample(s);
+	if (other >= 0) {
+		ti->rate[2] = ti->rate[1];
+		ti->rate[1] = ti->rate[0];
+		ti->rate[0] = s->ladder[other];
+		ti->tries[0] = 1;
+		ti->tries[1] = 3;
+	}
 	ti->protect = data && (s->cur.erp & 2) && sta_rate_500k[ti->rate[0]] != 2 &&
 		      sta_rate_500k[ti->rate[0]] != 4 && sta_rate_500k[ti->rate[0]] != 11 &&
 		      sta_rate_500k[ti->rate[0]] != 22;
 }
 
-static void rate_window(struct sta *s)
+/** Count the tries of a frame at one speed. */
+static void rate_count(struct sta *s, int rate, int tries, int good)
 {
-	s->rate_n = s->rate_bad = 0;
-	s->t_rate = s->now;
+	int i;
+
+	for (i = 0; i < s->nladder; i++)
+		if (s->ladder[i] == rate) {
+			s->rate_tries[i] += tries;
+			s->rate_good[i] += good;
+		}
 }
 
-/**
- * Account for a finished frame and adapt the speed.
- * A higher speed is tried after some clean windows. Each failed try doubles the wait.
- */
+/** Update the share of good tries of each speed, then take the speed that delivers a frame in the shortest time. */
+static void rate_choose(struct sta *s)
+{
+	int i, j, best = 0;
+
+	for (i = 0; i < s->nladder; i++) {
+		if (s->rate_tries[i] < 8)
+			continue;
+		s->rate_pass[i] = (s->rate_pass[i] + s->rate_good[i] * 1000 / s->rate_tries[i]) / 2;
+		s->rate_tries[i] = s->rate_good[i] = 0;
+		for (j = 0; j < i; j++)
+			if (s->rate_pass[j] < s->rate_pass[i])
+				s->rate_pass[j] = s->rate_pass[i];
+	}
+	for (i = 1; i < s->nladder; i++)
+		if (rate_cost(s, i, s->rate_pass[i]) < rate_cost(s, best, s->rate_pass[best]))
+			best = i;
+	s->rate_pos = best;
+}
+
+/** Account for a finished frame: `series` is the speed that ended it, `retries` the lost tries at that speed. */
 void sta_tx_done(struct sta *s, const struct sta_txinfo *ti, int ok, int series, int retries)
 {
+	int i;
+
 	if (ok)
 		s->st.tx_ok++;
 	else
 		s->st.tx_fail++;
-	s->st.tx_retry += series * 2 + retries;
-	if (!ti->data || !s->nladder || ti->rate[0] != s->ladder[s->rate_pos])
+	s->st.tx_retry += retries;
+	for (i = 0; i < series && i < 4; i++)
+		s->st.tx_retry += ti->tries[i];
+	if (!ti->data || !s->nladder || series < 0 || series > 3)
 		return;
-	s->rate_n++;
-	s->rate_bad += !ok || series > 0 || retries > 1;
-	if (s->rate_probe && s->rate_n >= 3 && s->rate_bad * 2 > s->rate_n) {
-		s->rate_pos--;
-		s->rate_probe = s->rate_good = 0;
-		s->rate_need = s->rate_need < 32 ? s->rate_need * 2 : 32;
-		rate_window(s);
+	for (i = 0; i < series; i++)
+		rate_count(s, ti->rate[i], ti->tries[i], 0);
+	rate_count(s, ti->rate[series], retries + !!ok, !!ok);
+	if (++s->rate_n < 10 || (s->now - s->t_rate < 100 && s->rate_n < 50))
 		return;
-	}
-	if (s->rate_n < 10 || (s->now - s->t_rate < 100 && s->rate_n < 50))
-		return;
-	if (s->rate_bad * 2 > s->rate_n) {
-		if (s->rate_pos)
-			s->rate_pos--;
-		s->rate_need = 2;
-		s->rate_probe = s->rate_good = 0;
-	} else if (s->rate_bad * 5 <= s->rate_n) {
-		if (s->rate_probe)
-			s->rate_need = 2;
-		s->rate_probe = 0;
-		if (++s->rate_good >= s->rate_need && s->rate_pos + 1 < s->nladder) {
-			s->rate_pos++;
-			s->rate_probe = 1;
-			s->rate_good = 0;
-		}
-	} else {
-		s->rate_probe = s->rate_good = 0;
-	}
-	rate_window(s);
+	rate_choose(s);
+	s->rate_n = 0;
+	s->t_rate = s->now;
 }
 
 /** Write a management or data header. Returns its length. */

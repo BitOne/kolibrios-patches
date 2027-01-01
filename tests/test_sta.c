@@ -145,6 +145,52 @@ static void mutate(uint8_t *f, int *len, int max)
 		*len = 1;
 }
 
+/** Send frames over a link where `pass` of 1000 tries succeed at each speed. Returns the average speed chosen, in Mbit/s. */
+static int speed_on(const int *pass, int frames)
+{
+	struct sta_txinfo ti;
+	long sum = 0;
+	int i, k, r, ok;
+
+	for (i = 0; i < frames; i++) {
+		rate_pick(&s, &ti, 1);
+		for (ok = k = r = 0; k < 4; k++) {
+			for (r = 0; r < ti.tries[k] && !ok; r++)
+				ok = rand() % 1000 < pass[ti.rate[k]];
+			if (ok)
+				break;
+		}
+		sta_tx_done(&s, &ti, ok, ok ? k : 3, ok ? r - 1 : ti.tries[3]);
+		s.now += 2;
+		if (i >= frames / 2)
+			sum += sta_rate_500k[s.ladder[s.rate_pos]];
+	}
+	return sum / (frames - frames / 2) / 2;
+}
+
+/** The speed must follow the link: the fastest one only when it delivers more. */
+static void rate_test(void)
+{
+	static const int clean[STA_NRATES] = { 990, 990, 990, 990, 990, 990, 990, 990, 990, 980, 970, 960 };
+	static const int lossy[STA_NRATES] = { 990, 990, 990, 990, 980, 980, 980, 970, 930, 650, 560, 520 };
+	static const int far[STA_NRATES] = { 950, 900, 800, 600, 700, 400, 200, 50 };
+	static const int dead[STA_NRATES];
+	int i;
+
+	s.cur.nrates = STA_NRATES;
+	for (i = 0; i < STA_NRATES; i++)
+		s.cur.rates[i] = sta_rate_500k[i];
+	rate_setup(&s);
+	assert(speed_on(clean, 4000) >= 46);
+	i = speed_on(lossy, 4000);
+	assert(i >= 20 && i <= 32);
+	assert(speed_on(clean, 4000) >= 46);
+	assert(speed_on(far, 4000) <= 14);
+	assert(speed_on(dead, 4000) <= 2);
+	assert(speed_on(clean, 4000) >= 46);
+	puts("PASS speed choice: clean, lossy, far and dead links");
+}
+
 int main(int argc, char **argv)
 {
 	long rounds = argc > 1 ? atol(argv[1]) : 200000, i;
@@ -163,6 +209,7 @@ int main(int argc, char **argv)
 	feed(f, n);
 	assert(delivered == before + 1);
 	puts("PASS open network: join, deliver, drop repeats");
+	rate_test();
 
 	bring_up(1, 4, STA_KEYS);
 	n = data_frame(f, 0x800, b, 100, 0, 0);

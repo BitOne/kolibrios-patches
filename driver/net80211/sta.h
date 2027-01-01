@@ -92,8 +92,10 @@ struct sta {
 	uint32_t pool_ctr;
 
 	uint8_t ladder[STA_NRATES], nladder, rate_pos;
-	uint8_t rate_good, rate_need, rate_probe;
-	uint32_t rate_n, rate_bad, t_rate;
+	uint8_t rate_turn, rate_next;
+	uint16_t rate_pass[STA_NRATES];
+	uint32_t rate_tries[STA_NRATES], rate_good[STA_NRATES];
+	uint32_t rate_n, t_rate;
 
 	struct sta_stats st;
 	uint8_t buf[STA_MAX_FRAME + 64];
