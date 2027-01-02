@@ -23,6 +23,7 @@ message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` h
 | `socket-queue-leak.patch` | kernel, sockets | The network stops for ever after enough UDP answers that no program reads |
 | `socket-input-free.patch` | kernel, sockets | A received packet can use a socket that another thread just freed |
 | `socket-process-end.patch` | kernel, sockets | The sockets of a killed program stay for ever |
+| `socket-wait-terminate.patch` | kernel, sockets | Restart and shutdown hang while a program waits for the network |
 | `arp-wait.patch` | kernel, ARP | The desktop freezes for ever when the router does not answer at the wrong moment |
 | `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
 | `ide-lba28-dma.patch` | kernel, IDE | Small disks are about ten times too slow |
@@ -118,6 +119,12 @@ This one comes from reading the code. The tests do not fail without it.
 The kernel did not close the sockets of a program that crashed, was killed, or forgot to close them. The code was there but disabled, because of a deadlock. Each of these sockets kept up to 10 packet buffers. The kernel now closes them when the last thread of the program is gone.
 
 Test in QEMU: start a program with ten threads that use the network, and kill it after about a second. Without the patch the network was dead after 8 to 24 times. With the patch it works after 75 times, and all buffers come back.
+
+## socket-wait-terminate.patch
+
+A program that waits for the network in `recv`, `accept` or `connect` could not be killed. Restart and shutdown wait for all programs to end, so they hung for ever. The desktop stayed on the screen. The thread can now be ended while it waits. The patch also stops the timer of an interrupted `connect`.
+
+Test in QEMU: ten threads wait in `recv`, then the system restarts. Without the patch it was not back after 45 seconds. With the patch it is back after 7 seconds. The same restart with threads that wait in `connect`, and killing such programs, also work.
 
 ## arp-wait.patch
 
