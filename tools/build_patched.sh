@@ -8,6 +8,9 @@ mkdir -p "$work/$(dirname "$file")" "$work/drivers" "$work/programs/develop/libr
 cp "$src"/drivers/*.inc "$work/drivers/"
 cp "$src"/programs/*.inc "$work/programs/"
 cp -r "$src/programs/develop/libraries/box_lib" "$work/programs/develop/libraries/"
+case $file in
+drivers/usb/*) mkdir -p "$work/kernel/trunk/bus/usb"; cp "$src"/kernel/trunk/bus/usb/*.inc "$work/kernel/trunk/bus/usb/" ;;
+esac
 cp -r "$src/$(dirname "$file")/." "$work/$(dirname "$file")/"
 for p in "$@"; do patch -s --binary -d "$work" -p1 < "$p"; done
 cd "$work/$(dirname "$file")"

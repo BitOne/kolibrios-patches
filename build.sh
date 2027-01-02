@@ -26,7 +26,10 @@ for file in ATH5K.SYS WIFI; do "$KPACK" "$out/$file" > /dev/null; done
 "$root/tools/build_vidintel.sh" "$src" "$out/VIDINTEL.SYS" "$root/patches/vidintel-panel.patch"
 "$root/tools/build_netcfg.sh" "$src" "$out/NETCFG"
 "$root/tools/build_patched.sh" "$src" drivers/mouse/ps2mouse4d/ps2mouse.asm "$out/PS2MOUSE.SYS" "$root/patches/synaptics-touchpad.patch"
+for hc in ehci uhci; do
+	"$root/tools/build_patched.sh" "$src" "drivers/usb/$hc.asm" "$out/${hc^^}.SYS" "$root/patches/usb-power-off.patch"
+done
 "$root/tools/build_patched.sh" "$src" programs/system/taskbar/TASKBAR.ASM "$out/@TASKBAR" "$root/patches/taskbar-layout-label.patch"
 
 KERNEL=$out/KERNEL.MNT ZEROCONF=$out/@ZEROCONF VIDINTEL=$out/VIDINTEL.SYS TASKBAR=$out/@TASKBAR \
-	"$root/tools/make_image.sh" "$official" "$out/kolibri.img" "$out/ATH5K.SYS $out/PS2MOUSE.SYS" "$out/NETCFG" "$out/WIFI"
+	"$root/tools/make_image.sh" "$official" "$out/kolibri.img" "$out/ATH5K.SYS $out/PS2MOUSE.SYS $out/EHCI.SYS $out/UHCI.SYS" "$out/NETCFG" "$out/WIFI"

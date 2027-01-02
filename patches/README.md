@@ -30,6 +30,7 @@ message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` h
 | `dhcp-resend.patch` | `@ZEROCONF` | No network address if the first requests get no answer |
 | `vidintel-panel.patch` | `VIDINTEL.SYS` | Wrong screen size on Intel 915GM and 945GM laptops |
 | `synaptics-touchpad.patch` | `PS2MOUSE.SYS` | No scrolling on Synaptics touchpads |
+| `usb-power-off.patch` | `EHCI.SYS`, `UHCI.SYS` | The machine stays on after Shutdown |
 | `taskbar-layout-label.patch` | `@TASKBAR` | The taskbar shows the wrong keyboard layout after the start |
 
 ## refused-connection.patch
@@ -186,6 +187,15 @@ Other mice and touchpads work as before.
 
 Test: `tests/touchpad.py` runs the code of the driver on Linux with made-up packets.
 On a real Eee PC 701, scrolling with two fingers works.
+
+## usb-power-off.patch
+
+When the system stops, it tells each driver. The EHCI and UHCI drivers ignored this, so the USB controllers still ran
+during the power off. On an Eee PC 701 the screen went black, but the machine and its backlight stayed on. The
+drivers now stop their controllers. The OHCI and XHCI drivers have the same gap, they are not changed.
+
+Test: a real Eee PC 701 switches off completely with the patched drivers. Without them it stays on. In QEMU both
+controllers are stopped after Shutdown, and a restart works.
 
 ## taskbar-layout-label.patch
 

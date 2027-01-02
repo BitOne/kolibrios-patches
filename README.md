@@ -86,7 +86,7 @@ ends in `-w` when the patched kernel runs.
 - Added: a Wifi entry in the System panel and in the Network menu, with a new icon in `ICONS32.PNG` and `ICONS18.PNG`.
 - Added: a line in `AUTORUN.DAT` that starts `WIFI` with `auto`, to join the saved network.
 - `/NETWORK/NETCFG`: knows the cards of `driver/cards.ini`.
-- `/KERNEL.MNT`, `/@TASKBAR`, `/DRIVERS/VIDINTEL.SYS`, `/DRIVERS/PS2MOUSE.SYS`, `/NETWORK/@ZEROCONF`: the fixes of [`patches`](patches/README.md).
+- `/KERNEL.MNT`, `/@TASKBAR`, `/DRIVERS/VIDINTEL.SYS`, `/DRIVERS/PS2MOUSE.SYS`, `/DRIVERS/EHCI.SYS`, `/DRIVERS/UHCI.SYS`, `/NETWORK/@ZEROCONF`: the fixes of [`patches`](patches/README.md).
 
 ## Tests
 

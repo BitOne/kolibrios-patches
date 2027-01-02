@@ -1,0 +1,128 @@
+From 587c1ff0091a22b973b9504f267f7c3e05cd59c7 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 13:42:42 +0100
+Subject: [PATCH] drivers/usb: stop the EHCI and UHCI controllers at power off
+
+When the system stops, it calls each driver with DRV_EXIT. EHCI.SYS and
+UHCI.SYS ignored it, so their controllers still ran during the ACPI power
+off. On the Eee PC 701 the screen then goes black, but the machine and
+the backlight stay on.
+
+Disable the interrupts and stop the controllers. With this the machine
+switches off completely.
+
+Assisted-by: Claude
+---
+ drivers/usb/ehci.asm | 47 ++++++++++++++++++++++++++++++++++++++++++++
+ drivers/usb/uhci.asm | 35 +++++++++++++++++++++++++++++++++
+ 2 files changed, 82 insertions(+)
+
+diff --git a/drivers/usb/ehci.asm b/drivers/usb/ehci.asm
+index 558d8c838..9ad827ae7 100644
+--- a/drivers/usb/ehci.asm
++++ b/drivers/usb/ehci.asm
+@@ -322,7 +322,54 @@ end virtual
+         rep movsd
+         pop     edi esi
+         invoke  RegUSBDriver, ehci_name, 0, ehci_hardware_func
++        ret
+ .nothing:
++        cmp     [.reason], DRV_EXIT
++        jnz     @f
++        call    ehci_stop_all
++@@:
++        ret
++endp
++
++; Called when the system stops. A controller that is still running
++; can keep the machine on after the ACPI power off.
++proc ehci_stop_all uses ebx esi edi
++        invoke  GetPCIList
++        push    eax
++        mov     esi, eax
++.next:
++        mov     esi, [esi+PCIDEV.fd]
++        cmp     esi, [esp]
++        jz      .done
++        cmp     [esi+PCIDEV.class], 0x0C0320
++        jnz     .next
++; 1. Get the address of the registers.
++        invoke  PciRead32, dword [esi+PCIDEV.bus], dword [esi+PCIDEV.devfn], 10h
++        and     eax, not 0Fh
++        jz      .next
++        invoke  MapIoMem, eax, 200h, PG_SW+PG_NOCACHE
++        test    eax, eax
++        jz      .next
++        movzx   edi, byte [eax+EhciCapLengthReg]
++        add     edi, eax
++; 2. Disable all interrupts, stop both schedules and the controller itself.
++        mov     dword [edi+EhciInterruptReg], 0
++        and     dword [edi+EhciCommandReg], not 31h
++; 3. Wait up to 10 ms until the controller is halted.
++        push    esi
++        movi    ebx, 10
++@@:
++        test    dword [edi+EhciStatusReg], 1 shl 12
++        jnz     @f
++        movi    esi, 1
++        invoke  Sleep
++        dec     ebx
++        jnz     @b
++@@:
++        pop     esi
++        jmp     .next
++.done:
++        pop     eax
+         ret
+ endp
+ 
+diff --git a/drivers/usb/uhci.asm b/drivers/usb/uhci.asm
+index fdd022073..b6a8dbad5 100644
+--- a/drivers/usb/uhci.asm
++++ b/drivers/usb/uhci.asm
+@@ -307,7 +307,42 @@ end virtual
+         rep movsd
+         pop     edi esi
+         invoke  RegUSBDriver, uhci_name, 0, uhci_hardware_func
++        ret
+ .nothing:
++        cmp     [.reason], DRV_EXIT
++        jnz     @f
++        call    uhci_stop_all
++@@:
++        ret
++endp
++
++; Called when the system stops. A controller that is still running
++; can keep the machine on after the ACPI power off.
++proc uhci_stop_all uses ebx esi edi
++        invoke  GetPCIList
++        push    eax
++        mov     esi, eax
++.next:
++        mov     esi, [esi+PCIDEV.fd]
++        cmp     esi, [esp]
++        jz      .done
++        cmp     [esi+PCIDEV.class], 0x0C0300
++        jnz     .next
++; 1. Get the address of the registers.
++        invoke  PciRead16, dword [esi+PCIDEV.bus], dword [esi+PCIDEV.devfn], 20h
++        and     eax, 0xFFFC
++        jz      .next
++        xchg    eax, edx
++; 2. Stop the controller and disable all interrupts.
++        in      ax, dx
++        and     al, not 1
++        out     dx, ax
++        add     edx, UhciInterruptReg
++        xor     eax, eax
++        out     dx, ax
++        jmp     .next
++.done:
++        pop     eax
+         ret
+ endp
+ 
+-- 
+2.53.0
+
