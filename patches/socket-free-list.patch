@@ -1,0 +1,116 @@
+From 8f29eb278d34022b2ba903d1f46c750819040715 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:20:11 +0100
+Subject: [PATCH] kernel/network: lock the socket list while a socket is
+ removed
+
+socket_free changed the links of the list without its lock, although its
+comment asked the callers to take it. No caller did. Two sockets closed
+or opened at the same moment could break the list.
+
+socket_free now takes the lock itself, and removes the socket from the
+list before it frees anything.
+
+Assisted-by: Claude
+---
+ kernel/trunk/network/socket.inc | 60 ++++++++++++++++++++-------------
+ 1 file changed, 37 insertions(+), 23 deletions(-)
+
+diff --git a/kernel/trunk/network/socket.inc b/kernel/trunk/network/socket.inc
+index 2510977e4..6c3ee2d22 100644
+--- a/kernel/trunk/network/socket.inc
++++ b/kernel/trunk/network/socket.inc
+@@ -2097,7 +2097,7 @@ socket_alloc:
+ ;-----------------------------------------------------------------;
+ ;                                                                 ;
+ ; socket_free: Free socket data memory and remove socket from     ;
+-; the list. Caller should lock and unlock socket_mutex.           ;
++; the list. Locks socket_mutex itself.                            ;
+ ;                                                                 ;
+ ;  IN:  eax = socket ptr                                          ;
+ ;                                                                 ;
+@@ -2109,10 +2109,39 @@ socket_free:
+ 
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_free: %x\n", eax
+ 
++        push    ebx
++
++; Take the socket out of the list first, so that nobody can find it anymore
++
++        pusha
++        mov     ecx, socket_mutex
++        call    mutex_lock
++        popa
++
+         call    socket_check
+         jz      .error
+ 
+-        push    ebx
++        mov     ebx, [eax + SOCKET.NextPtr]
++        push    eax
++        mov     eax, [eax + SOCKET.PrevPtr]
++
++        DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_free: linking socket %x to socket %x\n", eax, ebx
++
++        test    eax, eax
++        jz      @f
++        mov     [eax + SOCKET.NextPtr], ebx
++       @@:
++
++        test    ebx, ebx
++        jz      @f
++        mov     [ebx + SOCKET.PrevPtr], eax
++       @@:
++        pop     eax
++
++        pusha
++        mov     ecx, socket_mutex
++        call    mutex_unlock
++        popa
+ 
+         pusha
+         lea     ecx, [eax + SOCKET.mutex]
+@@ -2135,34 +2164,19 @@ socket_free:
+   .no_stream:
+ 
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_free: freeing socket %x\n", eax
+-        push    eax                             ; this will be passed to kernel_free
+-        mov     ebx, [eax + SOCKET.NextPtr]
+-        mov     eax, [eax + SOCKET.PrevPtr]
+-
+-        DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_free: linking socket %x to socket %x\n", eax, ebx
+-
+-        test    eax, eax
+-        jz      @f
+-        mov     [eax + SOCKET.NextPtr], ebx
+-       @@:
+-
+-        test    ebx, ebx
+-        jz      @f
+-        mov     [ebx + SOCKET.PrevPtr], eax
+-       @@:
+-
+-        call    kernel_free
++        stdcall kernel_free, eax
+         pop     ebx
+ 
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_free: success!\n"
+ 
+-  .error:
+         ret
+ 
+-  .error1:
++  .error:
++        pusha
++        mov     ecx, socket_mutex
++        call    mutex_unlock
++        popa
+         pop     ebx
+-        DEBUGF  DEBUG_NETWORK_ERROR, "SOCKET_free: error!\n"
+-        DEBUGF  DEBUG_NETWORK_ERROR, "socket ptr=0x%x caller=0x%x\n", eax, [esp]
+         ret
+ 
+ ;-----------------------------------------------------------------;
+-- 
+2.53.0
+

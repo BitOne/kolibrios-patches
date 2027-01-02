@@ -17,6 +17,8 @@ message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` h
 | `tcp-queue.patch` | kernel, TCP | The kernel drops packets that come fast |
 | `tcp-output-lock.patch` | kernel, TCP | Uploads stop for about a second, again and again |
 | `tcp-segment-size.patch` | kernel, TCP | Each full packet is 20 bytes too short |
+| `socket-alloc-deadlock.patch` | kernel, sockets | The network stops for ever when two threads open connections at the same moment |
+| `socket-free-list.patch` | kernel, sockets | Closing a connection can break the list of connections |
 | `arp-wait.patch` | kernel, ARP | The desktop freezes for ever when the router does not answer at the wrong moment |
 | `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
 | `ide-lba28-dma.patch` | kernel, IDE | Small disks are about ten times too slow |
@@ -80,6 +82,20 @@ The kernel counted the TCP header in the maximum size of the data, so each full 
 patch leaves the header out. The kernel still limits the data to 1420 bytes, which the patch does not change.
 
 Test: on a real Eee PC 701, full packets carry 1420 bytes of data instead of 1400.
+
+## socket-alloc-deadlock.patch
+
+`connect` locks the socket, then the list of sockets, to find a free port. `socket` locked the list, then the newest socket. Two threads could wait for each other for ever. After that every network call blocked, and the kernel dropped all received packets. The system and the Wi-Fi link looked fine.
+
+`socket` does not need the lock of the other socket, because the lock of the list protects the links.
+
+Test: eight threads open, connect and close UDP sockets. In QEMU the kernel without the patch lost its network within 30 seconds, two times out of two. With the patch three runs of 15 seconds passed.
+
+## socket-free-list.patch
+
+The comment of `socket_free` asked the callers to lock the list, but no caller did. `socket_free` now takes the lock itself, and removes the socket from the list before it frees anything.
+
+This one comes from reading the code. The test above does not fail without it.
 
 ## arp-wait.patch
 

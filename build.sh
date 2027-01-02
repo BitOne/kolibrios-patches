@@ -21,7 +21,7 @@ cp "$work/driver/ATH5K.SYS" "$work/app/WIFI" "$out/"
 for file in ATH5K.SYS WIFI; do "$KPACK" "$out/$file" > /dev/null; done
 
 "$root/tools/build_kernel.sh" "$src" "$out/KERNEL.MNT" \
-	"$root"/patches/{refused-connection,tcp-retransmit,tcp-reassembly,tcp-queue,tcp-output-lock,tcp-segment-size,hardware-reset,arp-wait,ide-lba28-dma}.patch
+	"$root"/patches/{refused-connection,tcp-retransmit,tcp-reassembly,tcp-queue,tcp-output-lock,tcp-segment-size,socket-alloc-deadlock,socket-free-list,hardware-reset,arp-wait,ide-lba28-dma}.patch
 "$root/tools/build_zeroconf.sh" "$src" "$out/@ZEROCONF" "$root/patches/dhcp-resend.patch"
 "$root/tools/build_vidintel.sh" "$src" "$out/VIDINTEL.SYS" "$root/patches/vidintel-panel.patch"
 "$root/tools/build_netcfg.sh" "$src" "$out/NETCFG"

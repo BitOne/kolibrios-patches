@@ -1,0 +1,45 @@
+From bd8ca3236ccd87120a88366df692c71f0f562297 Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:19:56 +0100
+Subject: [PATCH] kernel/network: fix a deadlock between socket and connect
+
+socket_alloc locked the socket list, then the newest socket, to set its
+PrevPtr. tcp_connect and udp_connect lock the socket, then the list, to
+find a free port. Two threads could wait for each other for ever. After
+that every network call blocked and all received packets were dropped.
+
+The links are protected by the lock of the list, so socket_alloc does
+not need the lock of the other socket.
+
+Assisted-by: Claude
+---
+ kernel/trunk/network/socket.inc | 13 +------------
+ 1 file changed, 1 insertion(+), 12 deletions(-)
+
+diff --git a/kernel/trunk/network/socket.inc b/kernel/trunk/network/socket.inc
+index 2510977e4..c55b22456 100644
+--- a/kernel/trunk/network/socket.inc
++++ b/kernel/trunk/network/socket.inc
+@@ -2059,18 +2059,7 @@ socket_alloc:
+ 
+         test    ebx, ebx
+         jz      @f
+-
+-        pusha
+-        lea     ecx, [ebx + SOCKET.mutex]
+-        call    mutex_lock
+-        popa
+-
+-        mov     [ebx + SOCKET.PrevPtr], eax
+-
+-        pusha
+-        lea     ecx, [ebx + SOCKET.mutex]
+-        call    mutex_unlock
+-        popa
++        mov     [ebx + SOCKET.PrevPtr], eax     ; socket_mutex protects the links
+        @@:
+ 
+         mov     [net_sockets + SOCKET.NextPtr], eax
+-- 
+2.53.0
+
