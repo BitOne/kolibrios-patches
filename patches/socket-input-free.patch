@@ -1,0 +1,168 @@
+From b6e2f862432537846dc6a13430482598001f661d Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 11:41:04 +0100
+Subject: [PATCH] kernel/network: keep the socket list locked while a packet is
+ queued
+
+The input of UDP, ICMP, raw IP and PPPoE packets looked for the socket,
+released the lock of the list and then used the socket. Another thread
+could free the socket in between. The input then waited for a lock in
+freed memory, or wrote to it.
+
+The list now stays locked until the packet is in the queue of the socket
+and the program is notified. socket_free needs the same lock to remove
+the socket, so it cannot be freed too early.
+
+Assisted-by: Claude
+---
+ kernel/trunk/network/IPv4.inc   | 10 ----------
+ kernel/trunk/network/PPPoE.inc  |  5 -----
+ kernel/trunk/network/icmp.inc   | 10 ----------
+ kernel/trunk/network/socket.inc | 11 ++++++-----
+ kernel/trunk/network/udp.inc    | 17 +----------------
+ 5 files changed, 7 insertions(+), 46 deletions(-)
+
+diff --git a/kernel/trunk/network/IPv4.inc b/kernel/trunk/network/IPv4.inc
+index 872964478..da8ab1d39 100644
+--- a/kernel/trunk/network/IPv4.inc
++++ b/kernel/trunk/network/IPv4.inc
+@@ -352,18 +352,8 @@ ipv4_input:
+         cmp     [eax + SOCKET.Protocol], edx
+         jne     .next_socket
+ 
+-        pusha
+-        mov     ecx, socket_mutex
+-        call    mutex_unlock
+-        popa
+-
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "IPv4_input: found matching RAW socket: 0x%x\n", eax
+ 
+-        pusha
+-        lea     ecx, [eax + SOCKET.mutex]
+-        call    mutex_lock
+-        popa
+-
+         jmp     socket_input
+ 
+   .dump_unlock:
+diff --git a/kernel/trunk/network/PPPoE.inc b/kernel/trunk/network/PPPoE.inc
+index 7f6e92931..e5d22b807 100644
+--- a/kernel/trunk/network/PPPoE.inc
++++ b/kernel/trunk/network/PPPoE.inc
+@@ -81,11 +81,6 @@ pppoe_discovery_input:
+         cmp     [eax + SOCKET.Protocol], PPP_PROTO_ETHERNET
+         jne     .next_socket
+ 
+-        pusha
+-        mov     ecx, socket_mutex
+-        call    mutex_unlock
+-        popa
+-
+ ; Now, send it to the this socket
+ 
+         mov     ecx, [esp + 4]
+diff --git a/kernel/trunk/network/icmp.inc b/kernel/trunk/network/icmp.inc
+index 9cfecfb53..762cc076e 100644
+--- a/kernel/trunk/network/icmp.inc
++++ b/kernel/trunk/network/icmp.inc
+@@ -188,18 +188,8 @@ icmp_input:
+         cmp     [eax + SOCKET.Protocol], IP_PROTO_ICMP
+         jne     .next_socket
+ 
+-        pusha
+-        mov     ecx, socket_mutex
+-        call    mutex_unlock
+-        popa
+-
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "socket=%x\n", eax
+ 
+-        pusha
+-        lea     ecx, [eax + SOCKET.mutex]
+-        call    mutex_lock
+-        popa
+-
+         jmp     socket_input
+ 
+ 
+diff --git a/kernel/trunk/network/socket.inc b/kernel/trunk/network/socket.inc
+index f909a4bb5..68bcc87ef 100644
+--- a/kernel/trunk/network/socket.inc
++++ b/kernel/trunk/network/socket.inc
+@@ -1587,7 +1587,7 @@ socket_check_port:
+ ;                                                                 ;
+ ; socket_input: Update a (stateless) socket with received data.   ;
+ ;                                                                 ;
+-; Note: The socket's mutex should already be set !                ;
++; Note: socket_mutex should already be set, it is released here.  ;
+ ;                                                                 ;
+ ;   IN: eax = socket ptr                                          ;
+ ;       ecx = data size                                           ;
+@@ -1611,18 +1611,19 @@ socket_input:
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_input: success\n"
+         add     esp, sizeof.socket_queue_entry
+ 
++        call    socket_notify
++
+         pusha
+-        lea     ecx, [eax + SOCKET.mutex]
++        mov     ecx, socket_mutex
+         call    mutex_unlock
+         popa
+-
+-        jmp     socket_notify
++        ret
+ 
+   .full:
+         DEBUGF  DEBUG_NETWORK_ERROR, "SOCKET_input: socket %x is full!\n", eax
+ 
+         pusha
+-        lea     ecx, [eax + SOCKET.mutex]
++        mov     ecx, socket_mutex
+         call    mutex_unlock
+         popa
+ 
+diff --git a/kernel/trunk/network/udp.inc b/kernel/trunk/network/udp.inc
+index f27f34f8d..a30c5ea72 100644
+--- a/kernel/trunk/network/udp.inc
++++ b/kernel/trunk/network/udp.inc
+@@ -159,11 +159,6 @@ udp_input:
+ 
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "UDP_input: socket=%x\n", eax
+ 
+-        pusha
+-        mov     ecx, socket_mutex
+-        call    mutex_unlock
+-        popa
+-
+         ;;; TODO: when packet is processed, check more sockets?!
+ 
+ ; FIXME: check remote IP if possible
+@@ -178,12 +173,7 @@ udp_input:
+         je      .updateport
+ 
+         cmp     [eax + UDP_SOCKET.RemotePort], cx
+-        jne     .dump
+-
+-        pusha
+-        lea     ecx, [eax + SOCKET.mutex]
+-        call    mutex_lock
+-        popa
++        jne     .unlock_dump
+ 
+   .updatesock:
+         inc     [UDP_packets_rx + edi]
+@@ -195,11 +185,6 @@ udp_input:
+         jmp     socket_input
+ 
+   .updateport:
+-        pusha
+-        lea     ecx, [eax + SOCKET.mutex]
+-        call    mutex_lock
+-        popa
+-
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "UDP_input: new remote port=%x\n", cx ; FIXME: find a way to print big endian values with debugf
+         mov     [eax + UDP_SOCKET.RemotePort], cx
+         jmp     .updatesock
+-- 
+2.53.0
+

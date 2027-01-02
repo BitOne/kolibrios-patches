@@ -7,7 +7,8 @@ message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` h
     cd kolibrios
     git am --keep-cr .../patches/tcp-retransmit.patch
 
-`patch -p1` works too. They do not depend on each other. The nine kernel patches can be applied together, in any order.
+`patch -p1` works too. The `socket-*` patches change the same functions: apply them in the order of the table, after
+`tcp-reassembly.patch` and `tcp-queue.patch`. The other patches do not depend on each other.
 
 | Patch | Changes | Problem it fixes |
 |---|---|---|
@@ -19,6 +20,9 @@ message, ready for a pull request (`arp-wait.patch` and `tcp-reassembly.patch` h
 | `tcp-segment-size.patch` | kernel, TCP | Each full packet is 20 bytes too short |
 | `socket-alloc-deadlock.patch` | kernel, sockets | The network stops for ever when two threads open connections at the same moment |
 | `socket-free-list.patch` | kernel, sockets | Closing a connection can break the list of connections |
+| `socket-queue-leak.patch` | kernel, sockets | The network stops for ever after enough UDP answers that no program reads |
+| `socket-input-free.patch` | kernel, sockets | A received packet can use a socket that another thread just freed |
+| `socket-process-end.patch` | kernel, sockets | The sockets of a killed program stay for ever |
 | `arp-wait.patch` | kernel, ARP | The desktop freezes for ever when the router does not answer at the wrong moment |
 | `hardware-reset.patch` | kernel, restart | Restart can hang on Intel machines |
 | `ide-lba28-dma.patch` | kernel, IDE | Small disks are about ten times too slow |
@@ -96,6 +100,24 @@ Test: eight threads open, connect and close UDP sockets. In QEMU the kernel with
 The comment of `socket_free` asked the callers to lock the list, but no caller did. `socket_free` now takes the lock itself, and removes the socket from the list before it frees anything.
 
 This one comes from reading the code. The test above does not fail without it.
+
+## socket-queue-leak.patch
+
+A UDP socket keeps received packets in a queue until the program reads them. Closing the socket did not give them back. The kernel has 512 packet buffers. When all are lost, nothing can be received until a restart.
+
+Test: a program sends a UDP packet, gets ten answers, and closes the socket without reading them. It uses one socket at a time. Without the patch a real Eee PC 701 lost its network in less than 20 seconds. In QEMU the number of free buffers fell from 448 to 0. With the patch it always comes back to 448.
+
+## socket-input-free.patch
+
+The input of UDP, ICMP, raw IP and PPPoE packets looked for the socket, released the lock of the list, and then used the socket. Another thread could free it in between. The list now stays locked until the packet is in the queue.
+
+This one comes from reading the code. The tests do not fail without it.
+
+## socket-process-end.patch
+
+The kernel did not close the sockets of a program that crashed, was killed, or forgot to close them. The code was there but disabled, because of a deadlock. Each of these sockets kept up to 10 packet buffers. The kernel now closes them when the last thread of the program is gone.
+
+Test in QEMU: start a program with ten threads that use the network, and kill it after about a second. Without the patch the network was dead after 8 to 24 times. With the patch it works after 75 times, and all buffers come back.
 
 ## arp-wait.patch
 

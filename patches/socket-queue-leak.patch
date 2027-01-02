@@ -1,0 +1,48 @@
+From 8bcd3ebb1da2870d92305a1d03418e38273d618a Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 11:40:50 +0100
+Subject: [PATCH] kernel/network: free the unread packets of a closed socket
+
+A UDP or raw socket keeps received packets in a queue until the program
+reads them. socket_free did not give them back. Each one took one of the
+512 packet buffers of the kernel for ever. Without free buffers nothing
+can be received, and the network is dead until a restart.
+
+A name lookup that gets a second answer after the program closed its
+socket is enough to lose one.
+
+Assisted-by: Claude
+---
+ kernel/trunk/network/socket.inc | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/kernel/trunk/network/socket.inc b/kernel/trunk/network/socket.inc
+index 6c3ee2d22..f909a4bb5 100644
+--- a/kernel/trunk/network/socket.inc
++++ b/kernel/trunk/network/socket.inc
+@@ -2161,7 +2161,22 @@ socket_free:
+         stdcall kernel_free, [ebx + STREAM_SOCKET.snd.start_ptr]
+   @@:
+         mov     eax, ebx
++        jmp     .free_struct
++
+   .no_stream:
++; Give back the packets that the program has not read
++
++        pusha
++  .next_packet:
++        get_from_queue (eax + SOCKET_QUEUE_LOCATION), SOCKET_QUEUE_SIZE, sizeof.socket_queue_entry, .queue_empty
++        push    eax
++        stdcall net_buff_free, [esi + socket_queue_entry.buf_ptr]
++        pop     eax
++        jmp     .next_packet
++  .queue_empty:
++        popa
++
++  .free_struct:
+ 
+         DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_free: freeing socket %x\n", eax
+         stdcall kernel_free, eax
+-- 
+2.53.0
+

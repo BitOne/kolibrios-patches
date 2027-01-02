@@ -1,0 +1,195 @@
+From 2900ba109bb8289d3e644a5046954dfdcbfc56ca Mon Sep 17 00:00:00 2001
+From: Benoit Jacquemont <2151567+BitOne@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 11:53:25 +0100
+Subject: [PATCH] kernel/network: close the sockets of a process that ended
+
+The cleanup was disabled because it could deadlock: it kept the list of
+sockets locked while it closed them. So the sockets of a program that
+crashed, was killed, or did not close them stayed for ever. Each one
+kept up to 10 received packets, and the kernel has 512 packet buffers.
+After some killed programs the network was dead until a restart.
+
+The kernel now closes them after the last thread of the process is gone,
+and releases the list before it closes each socket. Threads can use a
+socket that another thread of the same process opened, so the end of one
+thread does not close anything.
+
+Assisted-by: Claude
+---
+ kernel/trunk/core/taskman.inc   |  1 +
+ kernel/trunk/kernel.asm         | 13 -------
+ kernel/trunk/network/socket.inc | 62 ++++++++++++++-------------------
+ 3 files changed, 27 insertions(+), 49 deletions(-)
+
+diff --git a/kernel/trunk/core/taskman.inc b/kernel/trunk/core/taskman.inc
+index 95036dc39..8c7c2d9e1 100644
+--- a/kernel/trunk/core/taskman.inc
++++ b/kernel/trunk/core/taskman.inc
+@@ -415,6 +415,7 @@ destroy_process: ;fastcall ecx= ptr to process
+ 
+ align 4
+ .internal:
++        call    socket_process_end
+         push    ecx
+ 
+         mov     esi, ecx
+diff --git a/kernel/trunk/kernel.asm b/kernel/trunk/kernel.asm
+index 42fd34f53..ae7957dd1 100644
+--- a/kernel/trunk/kernel.asm
++++ b/kernel/trunk/kernel.asm
+@@ -1751,13 +1751,6 @@ sys_end:
+         mov     ecx, [ecx + APPDATA.window]
+         call    restore_default_cursor_before_killing
+         popa
+-;--------------------------------------
+-; kill all sockets this process owns
+-        pusha
+-        mov     edx, [current_slot]
+-        mov     edx, [edx + APPDATA.tid]
+-        call    socket_process_end
+-        popa
+ ;--------------------------------------
+         mov     ecx, [current_slot]
+         mov     eax, [ecx + APPDATA.tls_base]
+@@ -1899,12 +1892,6 @@ sysfn_terminate:        ; 18.2 = TERMINATE
+         test    eax, eax
+         jz      .noprocessterminate
+ ;--------------------------------------
+-; terminate all network sockets it used
+-        pusha
+-        mov     eax, edx     ;TODO: check function
+-        call    socket_process_end
+-        popa
+-;--------------------------------------
+ ; restore default cursor before killing
+         pusha
+         mov     ecx, [esp+32]
+diff --git a/kernel/trunk/network/socket.inc b/kernel/trunk/network/socket.inc
+index 68bcc87ef..9f742a5b9 100644
+--- a/kernel/trunk/network/socket.inc
++++ b/kernel/trunk/network/socket.inc
+@@ -26,6 +26,7 @@ struct  SOCKET
+ 
+         PID                     dd ?    ; process ID
+         TID                     dd ?    ; thread ID
++        process                 dd ?    ; process that opened the socket, 0 when it has ended
+         Domain                  dd ?    ; INET4/INET6/LOCAL/..
+         Type                    dd ?    ; RAW/STREAM/DGRAM
+         Protocol                dd ?    ; UDP/TCP/ARP/ICMP
+@@ -2045,6 +2046,9 @@ socket_alloc:
+         mov     ebx, [ebx + APPDATA.tid]
+         mov     [eax + SOCKET.PID], ebx
+         mov     [eax + SOCKET.TID], ebx         ; currently TID = PID in kolibrios :(
++        mov     ebx, [current_slot]
++        mov     ebx, [ebx + APPDATA.process]
++        mov     [eax + SOCKET.process], ebx
+ 
+ ; init mutex
+         pusha
+@@ -2396,11 +2400,10 @@ socket_check_owner:
+ 
+ ;-----------------------------------------------------------------;
+ ;                                                                 ;
+-; socket_process_end: Kernel calls this function when a certain   ;
+-; process ends. This function will check if the process had any   ;
+-; open sockets and update them accordingly (clean up).            ;
++; socket_process_end: Close the sockets of a process that ended.  ;
++; The kernel calls it after the last thread is gone.              ;
+ ;                                                                 ;
+-;  IN:  edx = pid                                                 ;
++;  IN:  ecx = process ptr                                         ;
+ ;                                                                 ;
+ ; OUT:  /                                                         ;
+ ;                                                                 ;
+@@ -2408,69 +2411,56 @@ socket_check_owner:
+ align 4
+ socket_process_end:
+ 
+-        ret     ; FIXME
+-
+-        cmp     [net_sockets + SOCKET.NextPtr], 0       ; Are there any active sockets at all?
+-        je      .quickret                               ; nope, exit immediately
++        DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_process_end: %x\n", ecx
+ 
+-; TODO: run the following code in another thread, to avoid deadlock
++        pusha
++        mov     edx, ecx
+ 
+-        DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_process_end: %x\n", edx
++; Closing a socket locks the list and changes it, so search again from the start each time
+ 
++  .search:
+         pusha
+         mov     ecx, socket_mutex
+         call    mutex_lock
+         popa
+ 
+-        push    ebx
+-        mov     ebx, net_sockets
+-
++        mov     eax, net_sockets
+   .next_socket:
+-        mov     ebx, [ebx + SOCKET.NextPtr]
+-  .next_socket_test:
+-        test    ebx, ebx
++        mov     eax, [eax + SOCKET.NextPtr]
++        test    eax, eax
+         jz      .done
+-
+-        cmp     [ebx + SOCKET.PID], edx
++        cmp     [eax + SOCKET.process], edx
+         jne     .next_socket
+ 
+-        DEBUGF  DEBUG_NETWORK_VERBOSE, "SOCKET_process_end: killing socket %x\n", ebx
+-
+-        mov     [ebx + SOCKET.PID], 0
+-        mov     eax, ebx
+-        mov     ebx, [ebx + SOCKET.NextPtr]
++        mov     [eax + SOCKET.process], 0
+ 
+         pusha
++        mov     ecx, socket_mutex
++        call    mutex_unlock
++        popa
++
++        push    edx
+         cmp     [eax + SOCKET.Domain], AF_INET4
+         jne     .free
+-
+         cmp     [eax + SOCKET.Protocol], IP_PROTO_TCP
+         jne     .free
+-
++        test    [eax + SOCKET.state], SS_ISDISCONNECTING
++        jnz     .closed
+         call    tcp_disconnect
+         jmp     .closed
+-
+   .free:
+         call    socket_free
+-
+   .closed:
+-        popa
+-        jmp     .next_socket_test
++        pop     edx
++        jmp     .search
+ 
+   .done:
+-        pop     ebx
+-
+-        pusha
+         mov     ecx, socket_mutex
+         call    mutex_unlock
+         popa
+-
+-  .quickret:
+         ret
+ 
+ 
+-
+-
+ ;-----------------------------------------------------------------;
+ ;                                                                 ;
+ ; socket_is_connecting: Update socket state.                      ;
+-- 
+2.53.0
+
